@@ -5,7 +5,7 @@
 > **$3–$12 per page** industry rate.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![Status: Week 5 complete](https://img.shields.io/badge/build-Week%205%20complete-brightgreen)](#-five-week-roadmap)
+[![Status: Week 6 complete](https://img.shields.io/badge/build-Week%206%20complete-brightgreen)](#-five-week-roadmap)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
 ---
@@ -109,6 +109,9 @@ python cli.py tag path/to/file.pdf
 # Verify WCAG 2.1 AA compliance:
 python cli.py verify path/to/tagged.pdf
 
+# Independent PDF/UA-1 structural audit (exit code 1 on failure — CI friendly):
+python cli.py audit path/to/tagged.pdf
+
 # Full pipeline: triage → OCR → alt text → tagging → verification:
 python cli.py pipeline path/to/file.pdf
 
@@ -130,7 +133,7 @@ needs zero sample files on disk and runs in seconds.
 
 ---
 
-## What's built today (Week 5 — complete)
+## What's built today (Week 6 — complete)
 
 | Component | Status | File |
 |---|---|---|
@@ -153,6 +156,8 @@ needs zero sample files on disk and runs in seconds.
 | FastAPI service | Done | [`api/main.py`](api/main.py) |
 | React dashboard | Done | [`web/dist/index.html`](web/dist/index.html) |
 | Docker compose | Done | [`docker-compose.yml`](docker-compose.yml) |
+| **Independent PDF/UA-1 audit** (Week 6) | **Done** | [`tools/pdfua_audit.py`](tools/pdfua_audit.py) |
+| **Form field remediation** (tooltips + tab order, Week 6) | **Done** | [`tools/form_fixer.py`](tools/form_fixer.py) |
 
 ### OCR behaviour (Agent 2)
 
@@ -185,6 +190,8 @@ falls back gracefully to the heuristic verdict.
 | **3** | Alt Text Agent | Gemini Vision with context-aware descriptions | Done |
 | **4** | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders | Done |
 | **5** | Glue + UI | Tagging Agent + orchestrator + FastAPI + React dashboard + Docker compose | Done |
+| **6** | Hardening | Independent PDF/UA-1 audit (caught 4 real tag-writer defect classes the self-graded checker missed) + form field remediation (tooltips, tab order) | Done |
+| **7** | Real-corpus benchmark | 30–50 real university PDFs through the pipeline with veraPDF cross-check; measured cost & accuracy (see [`PLAN.md`](PLAN.md)) | Next |
 
 ---
 

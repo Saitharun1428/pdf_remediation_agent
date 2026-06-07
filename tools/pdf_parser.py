@@ -23,6 +23,12 @@ from typing import Iterator, Union
 
 import fitz  # PyMuPDF
 
+# PyMuPDF >= 1.26 prints a "consider pymupdf_layout" advisory to *stdout*
+# on first get_text() call, which corrupts machine-readable (--json) CLI
+# output. Disable it via the official switch where available.
+if hasattr(fitz, "no_recommend_layout"):
+    fitz.no_recommend_layout()
+
 
 PathLike = Union[str, Path]
 DocOrPath = Union[fitz.Document, PathLike]
