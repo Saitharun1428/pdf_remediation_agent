@@ -64,6 +64,9 @@ coverage.xml
 Thumbs.db
 
 # --- Project-specific ---
+# Local portfolio/resume doc — not published to GitHub
+PORTFOLIO.md
+
 # Keep `samples/README.md` but ignore any real PDFs the user drops in.
 samples/*.pdf
 samples/*.PDF
