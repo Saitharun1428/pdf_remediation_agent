@@ -73,4 +73,5 @@ samples/*.PDF
 # Local outputs from the pipeline (tagged PDFs, OCR JSON, reports).
 output/
 outputs/
+uploads/
 *.log

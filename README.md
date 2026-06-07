@@ -5,7 +5,7 @@
 > **$3–$12 per page** industry rate.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![Status: Week 1 of 5](https://img.shields.io/badge/build-Week%201%20of%205-orange)](#-five-week-roadmap)
+[![Status: Week 5 complete](https://img.shields.io/badge/build-Week%205%20complete-brightgreen)](#-five-week-roadmap)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
 ---
@@ -100,7 +100,16 @@ python cli.py triage path/to/file.pdf --dry-run
 python cli.py ocr path/to/scanned.pdf
 python cli.py ocr path/to/scanned.pdf --json --preview 10
 
-# Full pipeline: triage → OCR when routed to ocr_pipeline:
+# Alt text for images (requires GEMINI_API_KEY for vision):
+python cli.py alttext path/to/file.pdf
+
+# Tag a PDF (structure tree + tagged output):
+python cli.py tag path/to/file.pdf
+
+# Verify WCAG 2.1 AA compliance:
+python cli.py verify path/to/tagged.pdf
+
+# Full pipeline: triage → OCR → alt text → tagging → verification:
 python cli.py pipeline path/to/file.pdf
 
 # Preview pipeline cost before spending:
@@ -121,7 +130,7 @@ needs zero sample files on disk and runs in seconds.
 
 ---
 
-## What's built today (Week 2)
+## What's built today (Week 5 — complete)
 
 | Component | Status | File |
 |---|---|---|
@@ -131,11 +140,19 @@ needs zero sample files on disk and runs in seconds.
 | **Agent 1 — Triage** | **Done** | [`agents/triage_agent.py`](agents/triage_agent.py) |
 | **Agent 2 — OCR (Tesseract + escalation)** | **Done** | [`agents/ocr_agent.py`](agents/ocr_agent.py) |
 | Tesseract engine (page render, line blocks) | Done | [`tools/tesseract_engine.py`](tools/tesseract_engine.py) |
-| AWS Textract client | Stub | [`tools/textract_client.py`](tools/textract_client.py) |
-| CLI (`triage` / `ocr` / `pipeline` / `features` / `estimate-cost`) | Done | [`cli.py`](cli.py) |
-| Pipeline orchestrator (triage → OCR) | Done | [`pipeline/orchestrator.py`](pipeline/orchestrator.py) |
-| Agents 3–5 | Stubbed | `agents/` |
-| FastAPI / React / Docker / LangGraph | Week 5 | — |
+| AWS Textract client | Done | [`tools/textract_client.py`](tools/textract_client.py) |
+| **Agent 3 — Tagging** | **Done** | [`agents/tagging_agent.py`](agents/tagging_agent.py) |
+| Pikepdf tag writer | Done | [`tools/tag_writer.py`](tools/tag_writer.py) |
+| **Agent 4 — Alt Text (Gemini Vision)** | **Done** | [`agents/alttext_agent.py`](agents/alttext_agent.py) |
+| **Agent 5 — Verification** | **Done** | [`agents/verification_agent.py`](agents/verification_agent.py) |
+| WCAG 2.1 AA checker | Done | [`tools/wcag_checker.py`](tools/wcag_checker.py) |
+| Human work order builder | Done | [`pipeline/escalation.py`](pipeline/escalation.py) |
+| CLI (all commands) | Done | [`cli.py`](cli.py) |
+| Full pipeline orchestrator | Done | [`pipeline/orchestrator.py`](pipeline/orchestrator.py) |
+| Priority queue | Done | [`pipeline/priority_queue.py`](pipeline/priority_queue.py) |
+| FastAPI service | Done | [`api/main.py`](api/main.py) |
+| React dashboard | Done | [`web/dist/index.html`](web/dist/index.html) |
+| Docker compose | Done | [`docker-compose.yml`](docker-compose.yml) |
 
 ### OCR behaviour (Agent 2)
 
@@ -161,13 +178,13 @@ falls back gracefully to the heuristic verdict.
 
 ## Five-week roadmap
 
-| Week | Focus | Deliverable |
-|---|---|---|
-| **1** | Triage Agent | Classifies any PDF in seconds |
-| **2 (now)** | OCR + Text Agent | Tesseract OCR with spatial layout + confidence escalation |
-| 3 | Alt Text Agent | Gemini Vision with context-aware descriptions |
-| 4 | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders |
-| 5 | Glue + UI | Tagging Agent + LangGraph orchestrator + FastAPI + minimal React dashboard + Docker compose |
+| Week | Focus | Deliverable | Status |
+|---|---|---|---|
+| **1** | Triage Agent | Classifies any PDF in seconds | Done |
+| **2** | OCR + Text Agent | Tesseract OCR with spatial layout + confidence escalation | Done |
+| **3** | Alt Text Agent | Gemini Vision with context-aware descriptions | Done |
+| **4** | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders | Done |
+| **5** | Glue + UI | Tagging Agent + orchestrator + FastAPI + React dashboard + Docker compose | Done |
 
 ---
 
@@ -194,17 +211,33 @@ Expected per-document Gemini spend on the **paid tier** (typical 22-page academi
 
 ```
 pdf_remediation_agent/
-├── agents/              # One file per agent (Agent 1 done; 2-5 stubbed)
-├── tools/               # PDF parser, Gemini wrapper, Textract, tag writer
+├── agents/              # All 5 agents implemented
+├── api/                 # FastAPI service
+├── tools/               # PDF parser, Gemini wrapper, Textract, tag writer, WCAG checker
 ├── models/schemas.py    # Pydantic contracts shared by every agent
-├── pipeline/            # Sequential orchestrator + queue + escalation
-├── samples/             # Drop test PDFs here (gitignored)
+├── pipeline/            # Orchestrator + queue + escalation
+├── web/dist/            # React dashboard (static)
+├── samples/             # Sample PDFs + generator script
 ├── tests/               # pytest suite using in-memory PDFs
 ├── cli.py               # `python cli.py --help`
+├── Dockerfile
+├── docker-compose.yml
 ├── requirements.txt
 ├── .env.example
 └── README.md
 ```
+
+### Run the API + dashboard
+
+```bash
+# Start locally
+uvicorn api.main:app --reload --port 8000
+
+# Or with Docker
+docker compose up --build
+```
+
+Open http://localhost:8000 for the dashboard.
 
 ---
 
@@ -247,4 +280,4 @@ is intentionally deferred to Week 5 so Week 1 isn't drowning in setup.
 
 ## License
 
-MIT. See `LICENSE` (added in Week 5 with the public release).
+MIT. See [`LICENSE`](LICENSE).

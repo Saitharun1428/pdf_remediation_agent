@@ -16,8 +16,11 @@ from pathlib import Path
 
 import typer
 
+from agents.alttext_agent import describe_images
 from agents.ocr_agent import run_ocr
+from agents.tagging_agent import tag_document
 from agents.triage_agent import triage
+from agents.verification_agent import verify
 from pipeline.orchestrator import run_pipeline
 from tools import llm_client, tesseract_engine
 from tools.pdf_parser import extract_features
@@ -167,12 +170,100 @@ def pipeline_cmd(
         _print_kv("ocr_blocks", len(state.ocr.blocks))
         _print_kv("ocr_avg_confidence", state.ocr.avg_confidence)
         _print_kv("ocr_escalated", state.ocr.escalated)
+    if state.alt_text:
+        _print_kv("alt_text_images", len(state.alt_text.descriptions))
+    if state.tagged:
+        _print_kv("tagged_output", state.tagged.output_pdf)
+        _print_kv("structure_elements", len(state.tagged.structure))
+    if state.verification:
+        _print_kv("verification_score", f"{state.verification.score}/100")
+        _print_kv("decision", state.verification.decision)
     if state.errors:
         typer.echo("")
         for err in state.errors:
             typer.secho(f"  ! {err}", fg=typer.colors.YELLOW)
     if not state.errors:
         typer.secho("  Pipeline stage(s) completed without errors.", fg=typer.colors.GREEN)
+
+
+@app.command("alttext")
+def alttext_cmd(
+    pdf: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True,
+                               help="Path to the PDF to describe images in."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Heuristics only; skip Gemini Vision."),
+    as_json: bool = typer.Option(False, "--json", help="Print AltTextResult as JSON."),
+) -> None:
+    """Generate context-aware alt text for every image in a PDF."""
+    result = describe_images(pdf, use_llm=not dry_run)
+
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+        return
+
+    _print_section(f"Alt text — {pdf.name}")
+    _print_kv("image_count", len(result.descriptions))
+    _print_kv("total_input_tokens", result.total_input_tokens)
+    _print_kv("total_output_tokens", result.total_output_tokens)
+    _print_kv("estimated_cost_usd", f"${result.estimated_cost_usd:.4f}")
+    if result.descriptions:
+        typer.echo("")
+        for desc in result.descriptions:
+            typer.echo(f"  p{desc.page + 1} [{desc.kind}] {desc.alt_text[:80] or '(decorative)'}")
+
+
+@app.command("tag")
+def tag_cmd(
+    pdf: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True,
+                              help="Path to the PDF to tag."),
+    output: Path = typer.Option(None, "--output", "-o", help="Output tagged PDF path."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Skip Gemini for alt text."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Build structure tags and write a tagged PDF."""
+    alt = describe_images(pdf, use_llm=not dry_run)
+    result = tag_document(pdf, alt_text=alt, output_path=output)
+
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+        return
+
+    _print_section(f"Tagged — {pdf.name}")
+    _print_kv("output_pdf", result.output_pdf)
+    _print_kv("structure_elements", len(result.structure))
+    _print_kv("reading_order_ok", result.reading_order_ok)
+    if result.reading_order_warnings:
+        for w in result.reading_order_warnings:
+            typer.secho(f"  ! {w}", fg=typer.colors.YELLOW)
+
+
+@app.command("verify")
+def verify_cmd(
+    pdf: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True,
+                              help="Path to the tagged PDF to verify."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Score a PDF against WCAG 2.1 AA and print the verification report."""
+    result = verify(pdf)
+
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+        return
+
+    _print_section(f"Verification — {pdf.name}")
+    _print_kv("score", f"{result.score}/100")
+    _print_kv("decision", result.decision)
+    if result.estimated_fix_minutes:
+        _print_kv("estimated_fix_minutes", result.estimated_fix_minutes)
+    if result.issues:
+        typer.echo("")
+        typer.secho("  Issues:", bold=True)
+        for issue in result.issues:
+            loc = f"p{issue.page} " if issue.page else ""
+            typer.echo(f"    {loc}[{issue.severity}] {issue.description}")
+    if result.work_order_markdown:
+        typer.echo("")
+        typer.secho("  Work order:", bold=True)
+        typer.echo(result.work_order_markdown)
 
 
 @app.command("estimate-cost")
@@ -223,7 +314,7 @@ def estimate_cost_cmd(
 @app.command("version")
 def version_cmd() -> None:
     """Print the project version."""
-    typer.echo("pdf_remediation_agent 0.2.0 (Week 2)")
+    typer.echo("pdf_remediation_agent 1.0.0 (Week 5 — complete pipeline)")
 
 
 if __name__ == "__main__":
