@@ -75,3 +75,5 @@ output/
 outputs/
 uploads/
 *.log
+samples/corpus/
+benchmark_results/
