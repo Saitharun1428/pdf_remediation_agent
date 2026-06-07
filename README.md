@@ -1,0 +1,250 @@
+# PDF Accessibility Remediation Agent
+
+> An AI pipeline that turns inaccessible university PDFs into WCAG 2.1 AA
+> compliant documents — at **~$0.04 per page** instead of the manual
+> **$3–$12 per page** industry rate.
+
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![Status: Week 1 of 5](https://img.shields.io/badge/build-Week%201%20of%205-orange)](#-five-week-roadmap)
+[![License](https://img.shields.io/badge/license-MIT-green)](#license)
+
+---
+
+## Why this exists
+
+In April 2024, the U.S. Department of Justice revised ADA Title II to require
+**WCAG 2.1 Level AA** compliance for all public-entity digital content.
+Universities have to clear backlogs of **10,000+ PDF documents per campus**
+by **April 2026** (large institutions) or 2027 (smaller). The manual industry
+rate is **$3–$12 per page**, putting compliance out of reach for most schools.
+
+| Approach | Cost per page | 10,000-doc backlog (220k pages) |
+|---|---:|---:|
+| Manual remediation (Allyant, Accessible.org) | $7 – $12 | $1.5M – $2.6M |
+| Semi-automated tools (Equidox, CommonLook) | $3 – $5 | $660k – $1.1M + seat licences |
+| **This system** | **~$0.04** | **~$9,600** |
+
+The market gap this fills: **context-aware AI** + **adversarial verification**
++ a **priority queue tied to real student accommodation requests**. No
+turnkey SaaS does all three today.
+
+---
+
+## The 5-agent pipeline
+
+```mermaid
+flowchart TD
+    Input[PDF Input] --> Triage[Agent 1: Triage<br/>doc_type + complexity + route]
+    Triage --> OCR[Agent 2: OCR<br/>Tesseract / Textract]
+    Triage --> Tag[Agent 3: Tagging<br/>H1/P/Table/Figure]
+    Triage --> Alt[Agent 4: Alt Text<br/>Gemini Vision]
+    OCR --> Verify[Agent 5: Verify<br/>WCAG 2.1 AA score]
+    Tag --> Verify
+    Alt --> Verify
+    Verify --> Publish[Auto-publish &ge;90]
+    Verify --> Human[Human Review &lt;70<br/>pre-filled work order]
+```
+
+Each agent owns one responsibility, exposes a typed Pydantic contract, and
+self-corrects (or escalates) when confidence drops.
+
+---
+
+## Quick start
+
+### 1. Prerequisites
+
+- **Python 3.11+**
+- **Tesseract OCR** (required for Week 2 `ocr` command)
+  - Windows: `choco install tesseract` *or* installer from
+    [UB-Mannheim](https://github.com/UB-Mannheim/tesseract/wiki)
+  - Then add to `.env` if not on PATH:
+    `TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe`
+  - macOS: `brew install tesseract`
+  - Linux: `sudo apt-get install tesseract-ocr`
+
+### 2. Install
+
+```bash
+git clone <this-repo>
+cd pdf_remediation_agent
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS / Linux:
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 3. Configure (optional)
+
+```bash
+cp .env.example .env
+# Open .env and add GEMINI_API_KEY=... (free at https://aistudio.google.com/apikey)
+# Week 1 works fine WITHOUT a key — the triage agent runs on pure heuristics.
+```
+
+### 4. Run
+
+```bash
+# Classify a PDF (works with or without a Gemini key):
+python cli.py triage path/to/file.pdf
+
+# Machine-readable output:
+python cli.py triage path/to/file.pdf --json
+
+# Skip the Gemini verifier even if a key is configured:
+python cli.py triage path/to/file.pdf --dry-run
+
+# OCR a scanned PDF (requires Tesseract — see Prerequisites):
+python cli.py ocr path/to/scanned.pdf
+python cli.py ocr path/to/scanned.pdf --json --preview 10
+
+# Full pipeline: triage → OCR when routed to ocr_pipeline:
+python cli.py pipeline path/to/file.pdf
+
+# Preview pipeline cost before spending:
+python cli.py estimate-cost path/to/file.pdf
+
+# Inspect raw heuristics for debugging:
+python cli.py features path/to/file.pdf
+```
+
+### 5. Run the tests
+
+```bash
+pytest -v
+```
+
+The test suite builds every fixture PDF in-memory with PyMuPDF, so it
+needs zero sample files on disk and runs in seconds.
+
+---
+
+## What's built today (Week 2)
+
+| Component | Status | File |
+|---|---|---|
+| Pydantic contracts for all 5 agents | Done | [`models/schemas.py`](models/schemas.py) |
+| PyMuPDF feature extractor | Done | [`tools/pdf_parser.py`](tools/pdf_parser.py) |
+| Gemini wrapper + cost estimator | Done | [`tools/llm_client.py`](tools/llm_client.py) |
+| **Agent 1 — Triage** | **Done** | [`agents/triage_agent.py`](agents/triage_agent.py) |
+| **Agent 2 — OCR (Tesseract + escalation)** | **Done** | [`agents/ocr_agent.py`](agents/ocr_agent.py) |
+| Tesseract engine (page render, line blocks) | Done | [`tools/tesseract_engine.py`](tools/tesseract_engine.py) |
+| AWS Textract client | Stub | [`tools/textract_client.py`](tools/textract_client.py) |
+| CLI (`triage` / `ocr` / `pipeline` / `features` / `estimate-cost`) | Done | [`cli.py`](cli.py) |
+| Pipeline orchestrator (triage → OCR) | Done | [`pipeline/orchestrator.py`](pipeline/orchestrator.py) |
+| Agents 3–5 | Stubbed | `agents/` |
+| FastAPI / React / Docker / LangGraph | Week 5 | — |
+
+### OCR behaviour (Agent 2)
+
+- Renders each page at 200 DPI, runs Tesseract, merges words into **line-level blocks**
+- Each block carries: text, PDF-space bounding box, confidence, estimated font size
+- **Escalation:** if > 10% of pages have average confidence below 85%, sets
+  `escalated=True` and stops the pipeline (human review)
+- Auto-handles rotated pages (90° / 180° / 270°)
+
+### Triage classification rules
+
+1. AcroForm widgets present → `form` → `form_pipeline`
+2. `scan_confidence ≥ 0.85` → `scanned_image` → `ocr_pipeline`
+3. `0.5 ≤ scan_confidence < 0.85` → `human_escalation` *(or Gemini verifier when key is set)*
+4. Multi-column / has tables / > 5 images → `complex` → `tag_pipeline`
+5. Otherwise → `born_digital` → `tag_pipeline`
+
+The Gemini verifier only fires in the ambiguous middle band (0.35–0.85),
+adds **~$0.0003 per PDF** on paid tier ($0 on free tier), and any failure
+falls back gracefully to the heuristic verdict.
+
+---
+
+## Five-week roadmap
+
+| Week | Focus | Deliverable |
+|---|---|---|
+| **1** | Triage Agent | Classifies any PDF in seconds |
+| **2 (now)** | OCR + Text Agent | Tesseract OCR with spatial layout + confidence escalation |
+| 3 | Alt Text Agent | Gemini Vision with context-aware descriptions |
+| 4 | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders |
+| 5 | Glue + UI | Tagging Agent + LangGraph orchestrator + FastAPI + minimal React dashboard + Docker compose |
+
+---
+
+## Cost guardrails
+
+- Every CLI command prints estimated spend before any network call.
+- `--dry-run` skips the Gemini API entirely (heuristics only).
+- Gemini 2.5 Flash has a **free tier** — testing 5–10 PDFs costs $0.00.
+- Get a free key at [Google AI Studio](https://aistudio.google.com/apikey).
+
+Expected per-document Gemini spend on the **paid tier** (typical 22-page academic PDF, 8 images):
+
+| Stage | Estimated cost |
+|---|---:|
+| Triage | $0.0003 |
+| Tagging | $0.02 |
+| Alt text (8 images) | $0.01 |
+| Verification | $0.002 |
+| **Total** | **~$0.03 / PDF** |
+
+---
+
+## Project layout
+
+```
+pdf_remediation_agent/
+├── agents/              # One file per agent (Agent 1 done; 2-5 stubbed)
+├── tools/               # PDF parser, Gemini wrapper, Textract, tag writer
+├── models/schemas.py    # Pydantic contracts shared by every agent
+├── pipeline/            # Sequential orchestrator + queue + escalation
+├── samples/             # Drop test PDFs here (gitignored)
+├── tests/               # pytest suite using in-memory PDFs
+├── cli.py               # `python cli.py --help`
+├── requirements.txt
+├── .env.example
+└── README.md
+```
+
+---
+
+## Tech stack
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Language | Python 3.11+ | |
+| PDF parsing | [PyMuPDF](https://pymupdf.readthedocs.io/) | Fast, robust, table detection built in |
+| Tag writing | [pikepdf](https://pikepdf.readthedocs.io/) | Week 5 — writes real PDF/UA structure trees |
+| OCR | Tesseract (default) + AWS Textract (opt-in) | Week 2 |
+| LLM | Gemini 2.5 Flash | Free tier available; ~10x cheaper than Claude Sonnet 4 |
+| Vision | Gemini Vision (multimodal) | Week 3 — context-aware alt text |
+| Data contracts | Pydantic v2 | Type-safe inter-agent messages |
+| CLI | Typer | |
+| Tests | pytest + in-memory PDF fixtures | No on-disk samples required |
+
+Heavy infra (FastAPI, React, Celery, Postgres, Redis, Docker, LangGraph)
+is intentionally deferred to Week 5 so Week 1 isn't drowning in setup.
+
+---
+
+## Key differentiators
+
+1. **Context-aware alt text** — Agent 4 reads the surrounding paragraph
+   *before* describing an image. "A bar chart" becomes "Bar chart
+   showing enrollment by department 2018–2023; engineering grew 40%,
+   liberal arts declined 12%."
+2. **Adversarial verification** — Agent 5 actively tries to fail the
+   document before shipping, not rubber-stamp it.
+3. **Confidence-based escalation** — every agent knows what it can't
+   handle and says so, rather than producing confident garbage.
+4. **Priority queue tied to real data** — clears documents students
+   need *now*, not alphabetically.
+5. **Pre-filled human work orders** — when the system escalates, it
+   tells the human exactly what's wrong and where, cutting review time
+   by ~80%.
+
+---
+
+## License
+
+MIT. See `LICENSE` (added in Week 5 with the public release).

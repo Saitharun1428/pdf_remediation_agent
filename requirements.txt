@@ -1,0 +1,10 @@
+pymupdf>=1.24
+pikepdf>=9.0
+pytesseract>=0.3.10
+Pillow>=10.0
+google-genai>=1.0
+pydantic>=2.7
+typer>=0.12
+python-dotenv>=1.0
+pytest>=8.0
+pytest-cov>=5.0
