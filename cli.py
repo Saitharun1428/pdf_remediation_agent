@@ -266,6 +266,37 @@ def verify_cmd(
         typer.echo(result.work_order_markdown)
 
 
+@app.command("audit")
+def audit_cmd(
+    pdf: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True,
+                              help="Path to the PDF to audit."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Independent PDF/UA-1 structural audit (machine-checkable ISO 14289 rules)."""
+    from tools.pdfua_audit import audit_pdf, format_report
+
+    report = audit_pdf(pdf)
+
+    if as_json:
+        import json
+
+        typer.echo(json.dumps(
+            {
+                "pdf": report.pdf_path,
+                "passed": report.passed,
+                "findings": [
+                    {"rule": f.rule, "severity": f.severity, "message": f.message}
+                    for f in report.findings
+                ],
+            },
+            indent=2,
+        ))
+    else:
+        typer.echo(format_report(report))
+
+    raise typer.Exit(code=0 if report.passed else 1)
+
+
 @app.command("estimate-cost")
 def estimate_cost_cmd(
     pdf: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),

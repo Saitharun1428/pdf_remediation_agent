@@ -12,6 +12,7 @@ from typing import Literal, Union
 
 from models.schemas import Severity, VerificationReport, WCAGIssue
 from pipeline.escalation import build_work_order
+from tools.pdfua_audit import audit_pdf
 from tools.wcag_checker import run_all_checks
 
 
@@ -84,6 +85,43 @@ def _passed_checks(issues: list[WCAGIssue]) -> list[str]:
     return passed or ["Basic document structure checks"]
 
 
+# Audit rules already covered by an equivalent wcag_checker rule — skipped
+# when that rule has fired, so a single defect is not penalised twice.
+_AUDIT_RULE_OVERLAP = {
+    "UA1-7.3-figure-alt": "WCAG-1.1.1",
+    "UA1-7.2-lang": "WCAG-3.1.1",
+    "UA1-7.1-marked": "PDFUA-7.1",
+    "UA1-7.1-structtree": "PDFUA-7.1",
+    "UA1-7.1-empty-tree": "PDFUA-7.1",
+    "UA1-7.1-title": "PDFUA-7.1",
+}
+
+
+def _audit_issues(pdf_path: Path, existing: list[WCAGIssue]) -> list[WCAGIssue]:
+    """Convert independent PDF/UA audit findings into WCAGIssue entries."""
+    fired = {i.rule_id for i in existing}
+    out: list[WCAGIssue] = []
+    try:
+        report = audit_pdf(pdf_path)
+    except Exception:  # noqa: BLE001 — audit must never break verification
+        return out
+    for finding in report.findings:
+        overlap = _AUDIT_RULE_OVERLAP.get(finding.rule)
+        if overlap and overlap in fired:
+            continue
+        out.append(
+            WCAGIssue(
+                rule_id=f"AUDIT-{finding.rule}",
+                description=finding.message,
+                severity=(
+                    Severity.MAJOR if finding.severity == "error" else Severity.INFO
+                ),
+                auto_fixable=False,
+            )
+        )
+    return out
+
+
 def verify(pdf_path: PathLike) -> VerificationReport:
     """Score a tagged PDF against WCAG 2.1 AA and return a routing decision."""
     pdf_path = Path(pdf_path)
@@ -91,6 +129,7 @@ def verify(pdf_path: PathLike) -> VerificationReport:
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
     issues = run_all_checks(pdf_path)
+    issues.extend(_audit_issues(pdf_path, issues))
     score = _compute_score(issues)
     decision = _decide(score)
     passed = _passed_checks(issues)
