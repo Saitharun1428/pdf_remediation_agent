@@ -170,6 +170,10 @@ def pipeline_cmd(
         _print_kv("ocr_blocks", len(state.ocr.blocks))
         _print_kv("ocr_avg_confidence", state.ocr.avg_confidence)
         _print_kv("ocr_escalated", state.ocr.escalated)
+    if state.form_fix:
+        _print_kv("form_fields", state.form_fix.fields_total)
+        _print_kv("form_tooltips_added", state.form_fix.tooltips_added)
+        _print_kv("form_tab_order_pages", state.form_fix.tab_order_pages)
     if state.alt_text:
         _print_kv("alt_text_images", len(state.alt_text.descriptions))
     if state.tagged:

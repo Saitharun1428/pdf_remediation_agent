@@ -225,6 +225,16 @@ class VerificationReport(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class FormFixResult(BaseModel):
+    """Output of the form-field remediation step (form_pipeline route)."""
+
+    source_pdf: str
+    fields_total: int = 0
+    tooltips_added: int = 0
+    tab_order_pages: int = 0
+    field_names: list[str] = Field(default_factory=list)
+
+
 class PipelineState(BaseModel):
     """The blob that flows through the orchestrator. Each agent fills in one
     slot. Optional fields mean 'this agent hasn't run yet'."""
@@ -232,6 +242,7 @@ class PipelineState(BaseModel):
     source_pdf: str
     triage: Optional[TriageResult] = None
     ocr: Optional[OCRResult] = None
+    form_fix: Optional[FormFixResult] = None
     tagged: Optional[TaggedDocument] = None
     alt_text: Optional[AltTextResult] = None
     verification: Optional[VerificationReport] = None

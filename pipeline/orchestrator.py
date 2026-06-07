@@ -1,11 +1,13 @@
 """
 Simple sequential pipeline runner.
 
-Runs the full agent chain: Triage -> OCR (if needed) -> Alt Text -> Tagging -> Verification.
+Runs the full agent chain:
+Triage -> OCR (if scanned) -> Form fix (if form) -> Alt Text -> Tagging -> Verification.
 """
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Union
 
@@ -14,7 +16,8 @@ from agents.ocr_agent import run_ocr
 from agents.tagging_agent import tag_document
 from agents.triage_agent import triage
 from agents.verification_agent import verify
-from models.schemas import PipelineState, RouteTo
+from models.schemas import FormFixResult, PipelineState, RouteTo
+from tools.form_fixer import fix_form_fields
 
 
 PathLike = Union[str, Path]
@@ -64,6 +67,27 @@ def run_pipeline(
             )
             return state
 
+    # Form remediation (form route only): tooltips + tab order, applied to a
+    # working copy *before* tagging so the tagged output keeps the fixes.
+    tagging_input = pdf_path
+    _tmp_dir: tempfile.TemporaryDirectory | None = None
+    if route == RouteTo.FORM_PIPELINE.value:
+        try:
+            _tmp_dir = tempfile.TemporaryDirectory(prefix="formfix_")
+            fixed_copy = Path(_tmp_dir.name) / pdf_path.name
+            fix_report = fix_form_fields(pdf_path, fixed_copy)
+            tagging_input = fixed_copy
+            state.form_fix = FormFixResult(
+                source_pdf=str(pdf_path),
+                fields_total=fix_report.fields_total,
+                tooltips_added=fix_report.tooltips_added,
+                tab_order_pages=fix_report.tab_order_pages,
+                field_names=fix_report.field_names,
+            )
+        except Exception as exc:  # noqa: BLE001
+            state.errors.append(f"Form fixer failed: {exc!r}")
+            return state
+
     # Alt text (all routes that proceed to tagging)
     if route in (
         RouteTo.OCR_PIPELINE.value,
@@ -81,7 +105,7 @@ def run_pipeline(
             if output_path is None:
                 output_path = pdf_path.with_name(f"{pdf_path.stem}_tagged.pdf")
             state.tagged = tag_document(
-                pdf_path,
+                tagging_input,
                 ocr_result=ocr_result,
                 alt_text=state.alt_text,
                 output_path=output_path,
