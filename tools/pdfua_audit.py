@@ -175,11 +175,99 @@ def audit_pdf(pdf_path: PathLike) -> AuditReport:
                                  f"{figures_without_alt} Figure element(s) "
                                  "missing /Alt text"))
 
-            # ParentTree linking content to structure
-            if "/ParentTree" not in stroot:
-                add(AuditFinding("UA1-7.1-parenttree", "warning",
-                                 "/ParentTree is missing — page content is not "
-                                 "linked to the structure tree (MCID tagging)"))
+            # --- MCID / ParentTree content linking ---------------------------
+            def _has_mcid_kid(elem) -> bool:
+                kids = elem.get("/K", None)
+                if kids is None:
+                    return False
+                items = list(kids) if isinstance(kids, pikepdf.Array) else [kids]
+                for item in items:
+                    if isinstance(item, int):
+                        return True
+                    if isinstance(item, pikepdf.Dictionary) and \
+                            str(item.get("/Type", "")) == "/MCR":
+                        return True
+                return False
+
+            mcid_linked = any(_has_mcid_kid(e) for e in elems)
+
+            ptree = stroot.get("/ParentTree", None)
+            ptree_entries = 0
+            if ptree is not None:
+                nums = ptree.get("/Nums", None)
+                if nums is not None:
+                    ptree_entries = len(nums) // 2
+
+            if not mcid_linked:
+                add(AuditFinding("UA1-7.1-mcid", "warning",
+                                 "No structure element references marked "
+                                 "content (MCIDs) — page content is not "
+                                 "linked to the structure tree"))
+            elif ptree is None or ptree_entries == 0:
+                add(AuditFinding("UA1-7.1-parenttree", "error",
+                                 "Structure elements reference MCIDs but "
+                                 "/ParentTree is missing or empty"))
+
+            # --- Tables: header cells and scope ------------------------------
+            tables_without_th = 0
+            th_without_scope = 0
+            for elem in elems:
+                if str(elem.get("/S", "")) != "/Table":
+                    continue
+                ths: list = []
+                _walk_struct_elems(
+                    elem,
+                    lambda e: ths.append(e)
+                    if str(e.get("/S", "")) == "/TH" else None,
+                )
+                if not ths:
+                    tables_without_th += 1
+                for th in ths:
+                    attrs = th.get("/A", None)
+                    if attrs is None or "/Scope" not in attrs:
+                        th_without_scope += 1
+            if tables_without_th:
+                add(AuditFinding("UA1-7.5-table-th", "warning",
+                                 f"{tables_without_th} table(s) have no TH "
+                                 "header cells"))
+            if th_without_scope:
+                add(AuditFinding("UA1-7.5-th-scope", "warning",
+                                 f"{th_without_scope} TH cell(s) lack a "
+                                 "/Scope attribute"))
+
+        # --- 7.18: annotations -----------------------------------------------
+        links_untagged = 0
+        links_without_contents = 0
+        pages_missing_tabs = 0
+        for page in pdf.pages:
+            annots = page.obj.get("/Annots", None)
+            if annots is None or len(annots) == 0:
+                continue
+            relevant = [
+                a for a in annots
+                if str(a.get("/Subtype", "")) != "/Popup"
+            ]
+            if relevant and str(page.obj.get("/Tabs", "")) != "/S":
+                pages_missing_tabs += 1
+            for annot in relevant:
+                if str(annot.get("/Subtype", "")) == "/Link":
+                    if "/StructParent" not in annot:
+                        links_untagged += 1
+                    if not str(annot.get("/Contents", "")).strip():
+                        links_without_contents += 1
+        if links_untagged:
+            add(AuditFinding("UA1-7.18-link-struct", "error",
+                             f"{links_untagged} link annotation(s) are not "
+                             "referenced from the structure tree "
+                             "(missing /StructParent)"))
+        if links_without_contents:
+            add(AuditFinding("UA1-7.18-link-contents", "warning",
+                             f"{links_without_contents} link annotation(s) "
+                             "lack a /Contents alternate description"))
+        if pages_missing_tabs:
+            add(AuditFinding("UA1-7.18-tabs", "error",
+                             f"{pages_missing_tabs} page(s) with annotations "
+                             "lack /Tabs /S structure-based tab order"))
 
     return report
 
