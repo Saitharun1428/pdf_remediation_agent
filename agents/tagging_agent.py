@@ -58,6 +58,51 @@ def _is_artifact_region(y0: float, page_height: float) -> bool:
     return y0 < margin or y0 > page_height - margin
 
 
+def _column_anchors(x_starts: list[float], page_width: float) -> list[float]:
+    """Cluster line x-start positions into column anchors.
+
+    Sorted unique starts whose mutual gap exceeds 12% of the page width
+    become column anchors; fewer than two anchors means a single column.
+    """
+    if not x_starts:
+        return []
+    xs = sorted(x_starts)
+    gap = max(page_width * 0.12, 40.0)
+    anchors: list[float] = [xs[0]]
+    for x in xs[1:]:
+        if x - anchors[-1] > gap:
+            anchors.append(x)
+    return anchors
+
+
+def _nearest_column(x0: float, anchors: list[float]) -> int:
+    return min(range(len(anchors)), key=lambda i: abs(x0 - anchors[i]))
+
+
+def _order_for_reading(
+    items: list[tuple[fitz.Rect, StructureTag]],
+    page_width: float,
+    anchors: list[float],
+) -> list[StructureTag]:
+    """Order body items column-major when multi-column, else top-to-bottom."""
+    if not items:
+        return []
+    if len(anchors) < 2:
+        ordered = sorted(items, key=lambda it: (it[0].y0, it[0].x0))
+        return [tag for _, tag in ordered]
+
+    # Full-width items (e.g. a spanning title) read before the columns.
+    span_threshold = page_width * 0.7
+
+    def sort_key(item: tuple[fitz.Rect, StructureTag]):
+        rect, _ = item
+        if rect.width >= span_threshold:
+            return (-1, rect.y0, rect.x0)
+        return (_nearest_column(rect.x0, anchors), rect.y0, rect.x0)
+
+    return [tag for _, tag in sorted(items, key=sort_key)]
+
+
 def _structure_from_ocr(ocr: OCRResult) -> list[StructureTag]:
     tags: list[StructureTag] = []
     for block in ocr.blocks:
@@ -101,13 +146,30 @@ def _structure_from_born_digital(
                         if not rows:
                             continue
                         table_tag = StructureTag(name="Table", bbox=_bbox_from_fitz(fitz.Rect(table.bbox), page_index))
+                        try:
+                            row_objs = list(table.rows)
+                        except (AttributeError, RuntimeError):
+                            row_objs = []
                         for row_idx, row in enumerate(rows):
                             tr = StructureTag(name="TR")
+                            cell_rects = (
+                                row_objs[row_idx].cells
+                                if row_idx < len(row_objs)
+                                else []
+                            )
                             for col_idx, cell in enumerate(row):
                                 cell_text = str(cell or "").strip()
+                                is_header = row_idx == 0
+                                cell_bbox = None
+                                if col_idx < len(cell_rects) and cell_rects[col_idx]:
+                                    cell_bbox = _bbox_from_fitz(
+                                        fitz.Rect(cell_rects[col_idx]), page_index
+                                    )
                                 cell_tag = StructureTag(
-                                    name="TH" if row_idx == 0 else "TD",  # type: ignore[arg-type]
+                                    name="TH" if is_header else "TD",  # type: ignore[arg-type]
                                     text=cell_text or None,
+                                    bbox=cell_bbox,
+                                    scope="Column" if is_header else None,
                                 )
                                 tr.children.append(cell_tag)
                             table_tag.children.append(tr)
@@ -115,25 +177,42 @@ def _structure_from_born_digital(
             except (AttributeError, RuntimeError):
                 pass
 
-            # Text blocks
+            # Text blocks — collected at line granularity first so that
+            # multi-column pages can be re-grouped and read column-by-column
+            # instead of row-by-row (PyMuPDF merges side-by-side columns
+            # into single blocks).
+            block_lines: list[list[tuple[fitz.Rect, str, float]]] = []
             for block in page_dict.get("blocks", []):
                 if block.get("type") != 0:
                     continue
-                bbox = block.get("bbox", (0, 0, 0, 0))
-                rect = fitz.Rect(bbox)
+                rect = fitz.Rect(block.get("bbox", (0, 0, 0, 0)))
                 if any(rect.intersects(tr) for tr in table_rects):
                     continue
-
-                text_parts: list[str] = []
-                max_size = 11.0
+                lines: list[tuple[fitz.Rect, str, float]] = []
                 for line in block.get("lines", []):
+                    line_rect = fitz.Rect(line.get("bbox", (0, 0, 0, 0)))
+                    parts: list[str] = []
+                    size = 11.0
                     for span in line.get("spans", []):
-                        text_parts.append(span.get("text", ""))
-                        max_size = max(max_size, span.get("size", 11.0))
-                text = " ".join(text_parts).strip()
-                if not text:
-                    continue
+                        parts.append(span.get("text", ""))
+                        size = max(size, span.get("size", 11.0))
+                    line_text = " ".join(parts).strip()
+                    if line_text:
+                        lines.append((line_rect, line_text, size))
+                if lines:
+                    block_lines.append(lines)
 
+            anchors = _column_anchors(
+                [lr.x0 for lines in block_lines for lr, _, _ in lines],
+                page.rect.width,
+            )
+            multi_column = len(anchors) >= 2
+
+            body_items: list[tuple[fitz.Rect, StructureTag]] = []
+
+            def _emit_item(
+                rect: fitz.Rect, text: str, max_size: float
+            ) -> None:
                 if _is_artifact_region(rect.y0, page_height):
                     tags.append(
                         StructureTag(
@@ -142,16 +221,54 @@ def _structure_from_born_digital(
                             bbox=_bbox_from_fitz(rect, page_index),
                         )
                     )
-                    continue
-
-                tag_name = _heading_for_size(max_size)
-                tags.append(
-                    StructureTag(
-                        name=tag_name,  # type: ignore[arg-type]
-                        text=text,
-                        bbox=_bbox_from_fitz(rect, page_index),
+                    return
+                body_items.append(
+                    (
+                        rect,
+                        StructureTag(
+                            name=_heading_for_size(max_size),  # type: ignore[arg-type]
+                            text=text,
+                            bbox=_bbox_from_fitz(rect, page_index),
+                        ),
                     )
                 )
+
+            for lines in block_lines:
+                if not multi_column:
+                    rect = fitz.Rect(lines[0][0])
+                    for lr, _, _ in lines[1:]:
+                        rect |= lr
+                    _emit_item(
+                        rect,
+                        " ".join(t for _, t, _ in lines),
+                        max(s for _, _, s in lines),
+                    )
+                    continue
+                # Split the block's lines by column, preserving line order
+                # within each column group.
+                groups: dict[int, list[tuple[fitz.Rect, str, float]]] = {}
+                for lr, lt, ls in lines:
+                    groups.setdefault(
+                        _nearest_column(lr.x0, anchors), []
+                    ).append((lr, lt, ls))
+                for col_lines in groups.values():
+                    rect = fitz.Rect(col_lines[0][0])
+                    for lr, _, _ in col_lines[1:]:
+                        rect |= lr
+                    _emit_item(
+                        rect,
+                        " ".join(t for _, t, _ in col_lines),
+                        max(s for _, _, s in col_lines),
+                    )
+
+            if multi_column and body_items:
+                warnings.append(
+                    f"Page {page_index + 1}: {len(anchors)}-column layout "
+                    "detected; blocks ordered column-major for reading order."
+                )
+            tags.extend(
+                _order_for_reading(body_items, page.rect.width, anchors)
+            )
 
             # Images as figures
             img_idx = 0
@@ -223,6 +340,8 @@ def tag_document(
     ocr_result: Optional[OCRResult] = None,
     alt_text: Optional[AltTextResult] = None,
     output_path: Optional[PathLike] = None,
+    title: Optional[str] = None,
+    lang: Optional[str] = None,
 ) -> TaggedDocument:
     """Write a tagged PDF and return its structure tree."""
     pdf_path = Path(pdf_path)
@@ -250,7 +369,7 @@ def tag_document(
         reading_order_warnings=all_warnings,
     )
 
-    write_tagged_pdf(pdf_path, tagged, output_path)
+    write_tagged_pdf(pdf_path, tagged, output_path, title=title, lang=lang)
     return tagged
 
 
