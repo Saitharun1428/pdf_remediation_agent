@@ -222,10 +222,12 @@ def tag_cmd(
     output: Path = typer.Option(None, "--output", "-o", help="Output tagged PDF path."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Skip Gemini for alt text."),
     as_json: bool = typer.Option(False, "--json"),
+    title: str = typer.Option(None, "--title", help="Document title (defaults to existing metadata or filename)."),
+    lang: str = typer.Option(None, "--lang", help="Document language, e.g. en-US (defaults to existing /Lang or en-US)."),
 ) -> None:
     """Build structure tags and write a tagged PDF."""
     alt = describe_images(pdf, use_llm=not dry_run)
-    result = tag_document(pdf, alt_text=alt, output_path=output)
+    result = tag_document(pdf, alt_text=alt, output_path=output, title=title, lang=lang)
 
     if as_json:
         typer.echo(result.model_dump_json(indent=2))

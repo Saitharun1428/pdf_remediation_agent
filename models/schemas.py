@@ -129,6 +129,10 @@ class StructureTag(BaseModel):
     children: list["StructureTag"] = Field(default_factory=list)
     alt_text: Optional[str] = None  # only for <Figure>
     lang: Optional[str] = None
+    scope: Optional[Literal["Column", "Row", "Both"]] = Field(
+        default=None,
+        description="Header scope — only meaningful for <TH> cells.",
+    )
 
 
 class TaggedDocument(BaseModel):
