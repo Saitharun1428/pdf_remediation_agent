@@ -240,6 +240,25 @@ pdf_remediation_agent/
 
 ### Run the API + dashboard
 
+The v2 service implements the full remediation-agent contract:
+
+1. **Ingestion** — `POST /upload` validates every constraint before a file
+   enters the queue: PDF magic bytes, ≤100 MB, not corrupt/truncated, not
+   password-protected, ≥1 and ≤500 pages, filename sanitised against path
+   traversal.
+2. **Processing** — `POST /process/{job_id}` runs the 5-agent pipeline and
+   produces a verification score.
+3. **Routing** — score ≥90 with zero errors → **published**: the remediated
+   file is returned via `GET /download/{job_id}`. Anything else → the
+   **original** file, the error log, and a pre-filled work order go to the
+   persistent Human Reviewer Queue (`GET /review-queue`,
+   `POST /review-queue/{id}/status`); the remediated file is never
+   auto-delivered.
+
+The dashboard (drag-drop upload → score ring → download or reviewer queue)
+is a single static file with no build step: [`web/dist/index.html`](web/dist/index.html).
+
+
 ```bash
 # Start locally
 uvicorn api.main:app --reload --port 8000

@@ -1,5 +1,14 @@
 # Plan: Weeks 6–10 (post-build hardening & pilot)
 
+> **Status update (2026-06-09, later): service layer rebuilt (v2).**
+> Real-corpus smoke test on 4 user-provided PDFs found and fixed a checker
+> bug (TH searched only at Table's direct children; mean corpus score
+> 72.6 → 91.0). API now implements the full agent contract: constrained
+> ingestion (`tools/ingest_guard.py` — type/size/corruption/encryption/page
+> caps/filename safety), persistent Human Reviewer Queue with error logs +
+> work orders (`pipeline/review_queue.py`), publish-only `GET /download`,
+> and a rebuilt no-build-step dashboard. Tests: 85 → 100, all passing.
+
 > **Status update (2026-06-09): Week 8 hardening is DONE** (built ahead of
 > the Week 7 benchmark because it needs no external assets).
 > - **MCID content tagging + populated /ParentTree** — the known gap is
