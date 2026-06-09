@@ -235,6 +235,41 @@ def test_th_scope_attribute_written(born_digital_pdf, tmp_path):
     assert not any(f.rule == "UA1-7.5-th-scope" for f in report.findings)
 
 
+def test_wcag_checker_finds_nested_th(born_digital_pdf, tmp_path):
+    # Regression (real-corpus bug): TH lives at Table -> TR -> TH, but the
+    # checker only looked at direct Table children, flagging every
+    # correctly-tagged table as missing headers.
+    output = tmp_path / "tagged.pdf"
+    table = StructureTag(
+        name="Table",
+        children=[
+            StructureTag(
+                name="TR",
+                children=[StructureTag(name="TH", text="Header", scope="Column")],
+            ),
+            StructureTag(
+                name="TR",
+                children=[StructureTag(name="TD", text="Data")],
+            ),
+        ],
+    )
+    tagged = TaggedDocument(
+        source_pdf=str(born_digital_pdf),
+        output_pdf=str(output),
+        structure=[table],
+    )
+    write_tagged_pdf(born_digital_pdf, tagged, output)
+
+    from agents.verification_agent import verify
+
+    report = verify(output)
+    table_issues = [
+        i for i in report.issues
+        if i.rule_id == "WCAG-1.3.1" and "header" in i.description.lower()
+    ]
+    assert not table_issues, [i.description for i in table_issues]
+
+
 def test_audit_warns_on_table_without_th(born_digital_pdf, tmp_path):
     output = tmp_path / "tagged.pdf"
     table = StructureTag(

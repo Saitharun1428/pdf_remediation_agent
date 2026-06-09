@@ -147,17 +147,20 @@ def _walk_struct_tree(node, issues: list[WCAGIssue], page_hint: int = 0) -> None
                 )
 
     if s_type == "Table":
-        kids = node.get("/K")
-        has_th = False
-        if kids is not None:
-            if isinstance(kids, pikepdf.Array):
-                for child in kids:
-                    if isinstance(child, pikepdf.Dictionary):
-                        if str(child.get("/S", "")).lstrip("/") == "TH":
-                            has_th = True
-            elif isinstance(kids, pikepdf.Dictionary):
-                if str(kids.get("/S", "")).lstrip("/") == "TH":
-                    has_th = True
+        # TH cells are nested Table -> TR -> TH, so search descendants —
+        # not just direct children (real-corpus bug, Week 8).
+        def _descendant_has_th(n, depth: int = 0) -> bool:
+            if depth > 10 or not isinstance(n, pikepdf.Dictionary):
+                return False
+            if str(n.get("/S", "")).lstrip("/") == "TH":
+                return True
+            kids_ = n.get("/K")
+            if kids_ is None:
+                return False
+            items = list(kids_) if isinstance(kids_, pikepdf.Array) else [kids_]
+            return any(_descendant_has_th(i, depth + 1) for i in items)
+
+        has_th = _descendant_has_th(node)
         if not has_th:
             issues.append(
                 _issue(
