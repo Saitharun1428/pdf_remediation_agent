@@ -1,5 +1,40 @@
 # Plan: Weeks 6–10 (post-build hardening & pilot)
 
+> **Status update (2026-06-09): Week 8 hardening is DONE** (built ahead of
+> the Week 7 benchmark because it needs no external assets).
+> - **MCID content tagging + populated /ParentTree** — the known gap is
+>   closed. Page content streams are rewritten so every text-show/image
+>   operator is wrapped in `BDC <</MCID n>> … EMC` matched by position to
+>   its structure element; unmatched content becomes `/Artifact` (no
+>   rendered content left untagged). Pages get `/StructParents`; the
+>   ParentTree number tree is real, including annotation `/StructParent`
+>   entries.
+> - **Link & annotation tagging** — `/Link` annots become `<Link>` elements
+>   with OBJR kids + `/Contents` alt descriptions; widgets become `<Form>`;
+>   pages with annots get `/Tabs /S`.
+> - **Table headers** — header cells carry bboxes, `<TH>` gets
+>   `/A <</O /Table /Scope /Column>>`.
+> - **Multi-column reading order** — line-level column clustering; blocks
+>   split and ordered column-major (PyMuPDF merges side-by-side columns
+>   into one block, so block-level ordering was insufficient).
+> - **Title/lang** — existing DocInfo/XMP title preserved; `--title`/`--lang`
+>   CLI overrides; DocInfo `/Title` set alongside XMP.
+> - **Audit extended**: MCID-linkage, ParentTree-populated, untagged-link,
+>   missing `/Tabs /S`, table-without-TH, TH-without-Scope checks.
+> - Test suite: 70 → 85, all passing. Regenerated sample tagged PDFs pass
+>   the stricter audit.
+> - Benchmark harness validated end-to-end on the synthetic corpus
+>   (`--dry-run`: 3/4 auto-publish, 1 escalated, zero dropped). Live Gemini
+>   calls are network-blocked in the sandbox; the graceful heuristic
+>   fallback was exercised and works. Run the live benchmark locally.
+>
+> **Still pending (needs assets only you can provide):**
+> 1. Week 7 real-corpus benchmark — 30–50 real university PDFs in
+>    `samples/corpus/` + a Gemini run (`python benchmark.py samples/corpus/`).
+> 2. veraPDF cross-check on your machine (`verapdf --flavour ua1 file.pdf`)
+>    — binaries are not downloadable in either sandbox.
+> 3. Weeks 9–10 pilot (real backlog + human reviewer).
+
 > **Status update (2026-06-07): Week 6 is DONE.**
 > Weeks 3–5 committed and tagged `v0.5.0`. Independent PDF/UA-1 audit built
 > (`tools/pdfua_audit.py`, `python cli.py audit`) — it caught 4 real defect
@@ -11,8 +46,8 @@
 > the verification score. Test suite: 57 → 70, all passing.
 > Note: veraPDF binaries are not downloadable in the sandbox — run veraPDF
 > locally as the Week 7 cross-check (`verapdf --flavour ua1 file.pdf`).
-> Remaining known gap: ParentTree/MCID content tagging is scaffolded but
-> not populated (structure tree is not yet linked to marked content).
+> ~~Remaining known gap: ParentTree/MCID content tagging is scaffolded but
+> not populated~~ — **closed in the Week 8 update above.**
 
 ## Verified current state (2026-06-07)
 

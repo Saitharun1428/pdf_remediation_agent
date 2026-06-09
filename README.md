@@ -5,7 +5,7 @@
 > **$3–$12 per page** industry rate.
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![Status: Week 6 complete](https://img.shields.io/badge/build-Week%206%20complete-brightgreen)](#-five-week-roadmap)
+[![Status: Week 8 complete](https://img.shields.io/badge/build-Week%208%20complete-brightgreen)](#-five-week-roadmap)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
 ---
@@ -133,7 +133,7 @@ needs zero sample files on disk and runs in seconds.
 
 ---
 
-## What's built today (Week 6 — complete)
+## What's built today (Week 8 — complete)
 
 | Component | Status | File |
 |---|---|---|
@@ -158,6 +158,9 @@ needs zero sample files on disk and runs in seconds.
 | Docker compose | Done | [`docker-compose.yml`](docker-compose.yml) |
 | **Independent PDF/UA-1 audit** (Week 6) | **Done** | [`tools/pdfua_audit.py`](tools/pdfua_audit.py) |
 | **Form field remediation** (tooltips + tab order, Week 6) | **Done** | [`tools/form_fixer.py`](tools/form_fixer.py) |
+| **MCID content tagging + populated /ParentTree** (Week 8) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
+| **Link/annotation tagging** (OBJR, /Contents, /Tabs /S, Week 8) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
+| **Table header scope + multi-column reading order** (Week 8) | **Done** | [`agents/tagging_agent.py`](agents/tagging_agent.py) |
 
 ### OCR behaviour (Agent 2)
 
@@ -191,7 +194,8 @@ falls back gracefully to the heuristic verdict.
 | **4** | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders | Done |
 | **5** | Glue + UI | Tagging Agent + orchestrator + FastAPI + React dashboard + Docker compose | Done |
 | **6** | Hardening | Independent PDF/UA-1 audit (caught 4 real tag-writer defect classes the self-graded checker missed) + form field remediation (tooltips, tab order) | Done |
-| **7** | Real-corpus benchmark | 30–50 real university PDFs through the pipeline with veraPDF cross-check; measured cost & accuracy (see [`PLAN.md`](PLAN.md)) | Next |
+| **7** | Real-corpus benchmark | 30–50 real university PDFs through the pipeline with veraPDF cross-check; measured cost & accuracy (see [`PLAN.md`](PLAN.md)) | Next (needs real corpus + local veraPDF) |
+| **8** | Hardening II | MCID marked-content tagging + populated ParentTree (gap closed), link/annotation tagging, TH scope, multi-column reading order, title/lang overrides; audit extended; 85 tests | Done |
 
 ---
 
