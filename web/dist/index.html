@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PDF Accessibility Remediation</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #141e33; --panel-2: #0f172a; --line: #27375c;
+    --text: #e6edf7; --muted: #93a4c3; --accent: #4f8ff7; --accent-2: #2563eb;
+    --good: #34d399; --warn: #fbbf24; --bad: #f87171; --chip: #1d2a47;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem; margin-bottom: 1.5rem; }
+  h1 { font-size: 1.35rem; font-weight: 700; }
+  .health { margin-left: auto; font-size: .8rem; color: var(--muted); }
+  .health b { color: var(--text); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem; }
+  section > h2 { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 1rem; }
+
+  /* Upload zone */
+  .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 2rem 1rem; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: #16233f; outline: none; }
+  .drop p { color: var(--muted); font-size: .9rem; margin-top: .35rem; }
+  .drop .big { font-size: 1rem; color: var(--text); }
+  .hint { font-size: .75rem; color: var(--muted); margin-top: .75rem; }
+  .toggle { display: flex; align-items: center; gap: .5rem; margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+  .toggle input { accent-color: var(--accent); width: 1rem; height: 1rem; }
+
+  /* Job cards */
+  .job { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: .9rem; }
+  .job-head { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+  .job-name { font-weight: 600; font-size: .95rem; overflow-wrap: anywhere; }
+  .chip { font-size: .72rem; padding: .18rem .6rem; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .chip.queued { color: #93c5fd; } .chip.processing { color: var(--warn); }
+  .chip.published { color: var(--good); } .chip.needs_review { color: var(--bad); }
+  .job-meta { font-size: .78rem; color: var(--muted); margin-top: .35rem; }
+  .job-body { display: flex; align-items: center; gap: 1rem; margin-top: .8rem; flex-wrap: wrap; }
+  .ring { --p: 0; width: 64px; height: 64px; border-radius: 50%; flex: none;
+          background: conic-gradient(var(--ring-c, var(--good)) calc(var(--p)*1%), #233151 0);
+          display: grid; place-items: center; }
+  .ring span { width: 50px; height: 50px; background: var(--panel-2); border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .95rem; }
+  .issues { font-size: .8rem; color: var(--muted); flex: 1; min-width: 200px; list-style: none; }
+  .issues li { margin: .2rem 0; }
+  .err { color: var(--bad); }
+  button { font: inherit; border: none; border-radius: 8px; padding: .55rem 1rem; cursor: pointer; font-size: .85rem; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn-primary { background: var(--accent-2); color: #fff; }
+  .btn-primary:hover { background: var(--accent); }
+  .btn-primary:disabled { background: #31405f; color: #8193b5; cursor: not-allowed; }
+  .btn-good { background: #115e45; color: #d1fae5; }
+  .btn-good:hover { background: #047857; }
+  .btn-ghost { background: var(--chip); color: var(--muted); }
+  .btn-ghost:hover { color: var(--text); }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #fff5; border-top-color: #fff; border-radius: 50%; animation: r .7s linear infinite; vertical-align: -2px; margin-right: .4rem; }
+  @keyframes r { to { transform: rotate(360deg); } }
+
+  /* Review queue */
+  .review { background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 10px; padding: .9rem 1rem; margin-bottom: .8rem; }
+  .review.in_progress { border-left-color: var(--warn); }
+  .review.resolved { border-left-color: var(--good); opacity: .65; }
+  .review-head { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+  .review-head .job-name { font-size: .9rem; }
+  .review-reason { font-size: .8rem; color: var(--muted); margin-top: .3rem; }
+  details { margin-top: .55rem; }
+  summary { font-size: .78rem; color: var(--accent); cursor: pointer; }
+  pre { background: #0a101e; border: 1px solid var(--line); padding: .75rem; border-radius: 8px; font-size: .74rem; white-space: pre-wrap; margin-top: .5rem; max-height: 260px; overflow: auto; }
+  .review-actions { margin-top: .6rem; display: flex; gap: .5rem; }
+  .empty { color: var(--muted); font-size: .85rem; text-align: center; padding: 1.25rem 0; }
+  .toast { position: fixed; bottom: 1.25rem; left: 50%; transform: translateX(-50%); background: #1f2c4d; border: 1px solid var(--line); color: var(--text); padding: .7rem 1.2rem; border-radius: 10px; font-size: .85rem; box-shadow: 0 8px 30px #0008; display: none; max-width: 90vw; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>PDF Accessibility Remediation</h1>
+    <div class="health" id="health" role="status">checking service…</div>
+  </header>
+
+  <main>
+    <div>
+      <section aria-labelledby="up-h">
+        <h2 id="up-h">1 · Upload</h2>
+        <div class="drop" id="drop" tabindex="0" role="button"
+             aria-label="Upload PDF files. Click or drag and drop.">
+          <div class="big">Drop PDFs here or click to choose</div>
+          <p>Each file is checked before it enters the queue: type, size,
+             corruption, encryption, page limits.</p>
+        </div>
+        <input type="file" id="file" accept="application/pdf" multiple hidden />
+        <label class="toggle">
+          <input type="checkbox" id="dryrun" />
+          Dry run — heuristics only, no Gemini API spend
+        </label>
+        <p class="hint">Success → remediated PDF is returned for download.
+           Low score or any error → original file + work order go to the
+           Human Reviewer Queue (never auto-delivered).</p>
+      </section>
+
+      <section aria-labelledby="jobs-h" style="margin-top:1.25rem">
+        <h2 id="jobs-h">2 · Documents</h2>
+        <div id="jobs" aria-live="polite"><div class="empty">Nothing uploaded yet.</div></div>
+      </section>
+    </div>
+
+    <section aria-labelledby="rev-h">
+      <h2 id="rev-h">3 · Human Reviewer Queue</h2>
+      <div id="reviews" aria-live="polite"><div class="empty">Queue is empty.</div></div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="alert"></div>
+
+<script>
+const API = window.location.origin;
+const $ = (id) => document.getElementById(id);
+const jobs = new Map();   // job_id -> job object
+
+function toast(msg, ms = 4200) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.style.display = "none"), ms);
+}
+
+async function jfetch(url, opts) {
+  const res = await fetch(url, opts);
+  let body = null;
+  try { body = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const d = body && body.detail;
+    const msg = d && d.reason ? d.reason : (typeof d === "string" ? d : res.statusText);
+    throw new Error(msg);
+  }
+  return body;
+}
+
+/* ---------------- health ---------------- */
+async function refreshHealth() {
+  try {
+    const h = await jfetch(`${API}/health`);
+    $("health").innerHTML =
+      `Gemini: <b>${h.gemini_available ? "available" : "offline (heuristics)"}</b>` +
+      ` · queue: <b>${h.queue_size}</b> · open reviews: <b>${h.open_reviews}</b>`;
+  } catch (e) { $("health").textContent = "service unreachable"; }
+}
+
+/* ---------------- upload ---------------- */
+const drop = $("drop"), fileInput = $("file");
+drop.addEventListener("click", () => fileInput.click());
+drop.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+});
+["dragover", "dragenter"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => uploadFiles(e.dataTransfer.files));
+fileInput.addEventListener("change", () => { uploadFiles(fileInput.files); fileInput.value = ""; });
+
+async function uploadFiles(fileList) {
+  for (const file of fileList) {
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const job = await jfetch(`${API}/upload`, { method: "POST", body: form });
+      job.busy = false;
+      jobs.set(job.job_id, job);
+      if (job.warnings && job.warnings.length) toast(job.warnings[0]);
+    } catch (err) {
+      toast(`✕ ${file.name}: ${err.message}`, 6000);
+    }
+  }
+  renderJobs(); refreshHealth();
+}
+
+/* ---------------- processing ---------------- */
+async function processJob(id) {
+  const job = jobs.get(id);
+  job.busy = true; job.status = "processing"; renderJobs();
+  try {
+    const dry = $("dryrun").checked ? "?dry_run=true" : "";
+    const r = await jfetch(`${API}/process/${id}${dry}`, { method: "POST" });
+    Object.assign(job, {
+      status: r.status, score: r.score, decision: r.decision,
+      download_url: r.download_url, review_id: r.review_id,
+      errors: r.errors || [],
+      issues: (r.state && r.state.verification && r.state.verification.issues) || [],
+    });
+    if (r.status === "published") toast(`✓ ${job.filename} published (score ${r.score}/100)`);
+    else toast(`→ ${job.filename} routed to human review`);
+  } catch (err) {
+    job.status = "needs_review"; job.errors = [err.message];
+    toast(`✕ ${err.message}`, 6000);
+  }
+  job.busy = false;
+  renderJobs(); refreshReviews(); refreshHealth();
+}
+
+function ringColor(s) { return s >= 90 ? "var(--good)" : s >= 70 ? "var(--warn)" : "var(--bad)"; }
+
+function renderJobs() {
+  const root = $("jobs");
+  if (!jobs.size) { root.innerHTML = '<div class="empty">Nothing uploaded yet.</div>'; return; }
+  root.innerHTML = "";
+  for (const job of jobs.values()) {
+    const el = document.createElement("div");
+    el.className = "job";
+    const score = job.score;
+    const ring = score == null ? "" :
+      `<div class="ring" style="--p:${score};--ring-c:${ringColor(score)}" role="img"
+            aria-label="Score ${score} out of 100"><span>${score}</span></div>`;
+    const issues = (job.issues || []).slice(0, 4).map((i) =>
+      `<li>[${esc(i.severity)}] ${esc(i.description)}</li>`).join("");
+    const errors = (job.errors || []).slice(0, 3).map((e) =>
+      `<li class="err">${esc(e)}</li>`).join("");
+    let action = "";
+    if (job.status === "queued")
+      action = `<button class="btn-primary" data-act="process" data-id="${job.job_id}">Remediate</button>`;
+    else if (job.busy || job.status === "processing")
+      action = `<button class="btn-primary" disabled><span class="spin"></span>Processing…</button>`;
+    else if (job.status === "published")
+      action = `<a href="${API}${job.download_url}" download>
+                  <button class="btn-good">Download remediated PDF</button></a>`;
+    else if (job.status === "needs_review")
+      action = `<span class="chip needs_review">in reviewer queue ${job.review_id ? "· #" + esc(job.review_id) : ""}</span>`;
+    el.innerHTML = `
+      <div class="job-head">
+        <span class="job-name">${esc(job.filename)}</span>
+        <span class="chip ${esc(job.status)}">${esc(job.status).replace("_", " ")}</span>
+      </div>
+      <div class="job-meta">${job.page_count || "?"} pages · priority ${job.priority}
+        ${job.decision ? " · " + esc(job.decision) : ""}</div>
+      <div class="job-body">
+        ${ring}
+        <ul class="issues">${issues}${errors}</ul>
+        ${action}
+      </div>`;
+    root.appendChild(el);
+  }
+  root.querySelectorAll("[data-act=process]").forEach((b) =>
+    b.addEventListener("click", () => processJob(b.dataset.id)));
+}
+
+/* ---------------- review queue ---------------- */
+async function refreshReviews() {
+  let items = [];
+  try { items = await jfetch(`${API}/review-queue`); } catch (e) { return; }
+  const root = $("reviews");
+  if (!items.length) { root.innerHTML = '<div class="empty">Queue is empty.</div>'; return; }
+  root.innerHTML = "";
+  items.sort((a, b) => (a.status === "resolved") - (b.status === "resolved"));
+  for (const it of items) {
+    const el = document.createElement("div");
+    el.className = `review ${esc(it.status)}`;
+    const log = (it.error_log || []).map((l) => `• ${esc(l)}`).join("\n");
+    el.innerHTML = `
+      <div class="review-head">
+        <span class="job-name">${esc(it.filename)}</span>
+        <span class="chip">${esc(it.status).replace("_", " ")}</span>
+        ${it.score != null ? `<span class="chip">score ${esc(it.score)}</span>` : ""}
+      </div>
+      <div class="review-reason">${esc(it.reason)}</div>
+      ${log ? `<details><summary>Error log</summary><pre>${log}</pre></details>` : ""}
+      ${it.work_order_markdown ? `<details><summary>Work order</summary><pre>${esc(it.work_order_markdown)}</pre></details>` : ""}
+      <div class="review-actions">
+        ${it.status === "open" ? `<button class="btn-ghost" data-rid="${esc(it.review_id)}" data-st="in_progress">Claim</button>` : ""}
+        ${it.status !== "resolved" ? `<button class="btn-ghost" data-rid="${esc(it.review_id)}" data-st="resolved">Mark resolved</button>` : ""}
+      </div>`;
+    root.appendChild(el);
+  }
+  root.querySelectorAll("[data-rid]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await jfetch(`${API}/review-queue/${b.dataset.rid}/status`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: b.dataset.st }),
+        });
+        refreshReviews(); refreshHealth();
+      } catch (err) { toast(`✕ ${err.message}`); }
+    }));
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+refreshHealth(); refreshReviews();
+setInterval(refreshHealth, 30000);
+</script>
+</body>
+</html>

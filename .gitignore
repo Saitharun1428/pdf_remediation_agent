@@ -77,3 +77,11 @@ uploads/
 *.log
 samples/corpus/
 benchmark_results/
+
+# Runtime artifacts from the API service
+remediated/
+review_queue.json
+
+# The dashboard is a hand-written static file, not a Python build artifact
+!web/dist/
+!web/dist/index.html
