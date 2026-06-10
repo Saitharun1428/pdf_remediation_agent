@@ -220,9 +220,14 @@ def process_job(job_id: str, dry_run: bool = False):
 
     output_path = REMEDIATED_DIR / f"{job_id}_{Path(job_info['filename']).stem}_remediated.pdf"
 
+    # Derive the document title from the user's original filename — not the
+    # stored name, which carries the internal job-id prefix.
+    clean_title = Path(job_info["filename"]).stem.replace("_", " ").strip()
+
     try:
         state = run_pipeline(
-            pdf_path, use_llm=not dry_run, output_path=output_path
+            pdf_path, use_llm=not dry_run, output_path=output_path,
+            title=clean_title or None,
         )
     except Exception as exc:  # noqa: BLE001 — never crash the API on a job
         state = PipelineState(source_pdf=str(pdf_path))

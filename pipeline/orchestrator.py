@@ -29,6 +29,8 @@ def run_pipeline(
     use_llm: bool = True,
     ocr_engine: str = "tesseract",
     output_path: Path | None = None,
+    title: str | None = None,
+    lang: str | None = None,
 ) -> PipelineState:
     """Run as many pipeline stages as are currently implemented."""
     pdf_path = Path(pdf_path)
@@ -109,6 +111,8 @@ def run_pipeline(
                 ocr_result=ocr_result,
                 alt_text=state.alt_text,
                 output_path=output_path,
+                title=title,
+                lang=lang,
             )
         except Exception as exc:  # noqa: BLE001
             state.errors.append(f"Tagging agent failed: {exc!r}")

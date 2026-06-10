@@ -197,3 +197,16 @@ def test_jobs_listing_reflects_status(client, born_digital_pdf):
     me = next(j for j in listing if j["job_id"] == job_id)
     assert me["status"] == "published"
     assert me["score"] >= 90
+
+
+def test_remediated_title_excludes_job_id(client, born_digital_pdf):
+    # Real-corpus bug: the stored name is "{job_id}_{filename}", and the
+    # job-id was leaking into the document's XMP title.
+    job_id = _upload(client, born_digital_pdf, name="course syllabus.pdf").json()["job_id"]
+    client.post(f"/process/{job_id}?dry_run=true")
+    out = api_main._jobs[job_id]["output"]
+    with pikepdf.open(out) as pdf:
+        with pdf.open_metadata() as meta:
+            title = meta.get("{http://purl.org/dc/elements/1.1/}title", "")
+    assert job_id not in title.lower().replace(" ", "")
+    assert "syllabus" in title.lower()
