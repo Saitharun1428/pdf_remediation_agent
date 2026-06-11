@@ -31,6 +31,14 @@ load_dotenv(override=False)
 
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
+# Tried in order when the requested model is quota-exhausted (HTTP 429)
+# or temporarily unavailable. Each model has its own free-tier quota
+# bucket, so a daily cap on one does not have to stall the pipeline.
+FALLBACK_MODELS = [
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+]
+
 # USD per million tokens (paid tier)
 PRICING_USD_PER_M: dict[str, tuple[float, float]] = {
     "gemini-2.5-flash": (0.30, 2.50),
@@ -137,6 +145,7 @@ def complete(
         )
 
     from google import genai
+    from google.genai import errors as genai_errors
     from google.genai import types
 
     client = genai.Client(api_key=api_key)
@@ -152,11 +161,27 @@ def complete(
     if json_mode:
         config_kwargs["response_mime_type"] = "application/json"
 
-    response = client.models.generate_content(
-        model=model,
-        contents=contents,
-        config=types.GenerateContentConfig(**config_kwargs),
-    )
+    candidates = [model] + [m for m in FALLBACK_MODELS if m != model]
+    response = None
+    last_error: Optional[Exception] = None
+    for candidate in candidates:
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=contents,
+                config=types.GenerateContentConfig(**config_kwargs),
+            )
+            model = candidate
+            break
+        except genai_errors.APIError as exc:
+            # Only quota/temporary failures justify trying a sibling
+            # model; anything else (bad key, bad request) is fatal.
+            if getattr(exc, "code", None) in (429, 500, 503):
+                last_error = exc
+                continue
+            raise
+    if response is None:
+        raise last_error if last_error else RuntimeError("LLM call failed")
 
     text = (response.text or "").strip()
     usage = getattr(response, "usage_metadata", None)
