@@ -7,6 +7,8 @@ and produces a fully tagged PDF (PDF/UA-compatible) with logical structure.
 
 from __future__ import annotations
 
+import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Optional, Union
 
@@ -20,26 +22,77 @@ from models.schemas import (
     StructureTag,
     TaggedDocument,
 )
+from tools.font_embedder import (
+    embed_fonts,
+    find_unembedded_fonts,
+    has_form_fields,
+)
 from tools.tag_writer import write_tagged_pdf
 
 
 PathLike = Union[str, Path]
 
-HEADING_LEVELS = [
-    ("H1", 18.0),
-    ("H2", 16.0),
-    ("H3", 14.0),
-    ("H4", 12.0),
-    ("H5", 11.0),
-    ("H6", 10.0),
-]
+HEADING_NAMES = {"H1", "H2", "H3", "H4", "H5", "H6"}
+
+# Text longer than this is body prose regardless of font size.
+_MAX_HEADING_CHARS = 150
 
 
-def _heading_for_size(font_size: float) -> str:
-    for tag, threshold in HEADING_LEVELS:
-        if font_size >= threshold:
-            return tag
-    return "P"
+def _body_font_size(weighted_sizes: list[tuple[float, int]]) -> float:
+    """Dominant font size — the mode weighted by text length."""
+    counter: Counter = Counter()
+    for size, weight in weighted_sizes:
+        counter[round(size * 2) / 2] += max(weight, 1)
+    if not counter:
+        return 11.0
+    return counter.most_common(1)[0][0]
+
+
+def _heading_for_size(
+    font_size: float, body_size: float, text_len: int = 0
+) -> str:
+    """Classify a line relative to the document's dominant body size.
+
+    An absolute size table mis-tags every 11pt document as wall-to-wall
+    headings; PDF/UA 7.4.2 then fails on level skips. Sizes within ~1.5pt
+    of the body size are paragraphs; raw heading ranks are normalised to
+    a legal sequence later by ``_normalize_heading_levels``.
+    """
+    if text_len > _MAX_HEADING_CHARS:
+        return "P"
+    if font_size < body_size + 1.5:
+        return "P"
+    ratio = font_size / max(body_size, 1.0)
+    if ratio >= 1.8:
+        return "H1"
+    if ratio >= 1.5:
+        return "H2"
+    if ratio >= 1.3:
+        return "H3"
+    return "H4"
+
+
+def _normalize_heading_levels(tags: list[StructureTag]) -> None:
+    """Rewrite heading levels into a legal PDF/UA sequence in place.
+
+    ISO 14289-1 7.4.2: the first heading is H1 and a heading may be at
+    most one level deeper than the previous one. A stack keeps equal raw
+    sizes at equal normalised levels (H3, H3 → H1, H1 — not H1, H2).
+    """
+    stack: list[tuple[int, int]] = []  # (raw level, normalised level)
+
+    def walk(nodes: list[StructureTag]) -> None:
+        for tag in nodes:
+            if tag.name in HEADING_NAMES:
+                raw = int(tag.name[1])
+                while stack and stack[-1][0] >= raw:
+                    stack.pop()
+                norm = min(stack[-1][1] + 1 if stack else 1, 6)
+                stack.append((raw, norm))
+                tag.name = f"H{norm}"  # type: ignore[assignment]
+            walk(tag.children)
+
+    walk(tags)
 
 
 def _bbox_from_fitz(rect: fitz.Rect, page: int) -> BoundingBox:
@@ -104,9 +157,14 @@ def _order_for_reading(
 
 
 def _structure_from_ocr(ocr: OCRResult) -> list[StructureTag]:
+    body_size = _body_font_size(
+        [(b.font_size or 11.0, len(b.text)) for b in ocr.blocks]
+    )
     tags: list[StructureTag] = []
     for block in ocr.blocks:
-        tag_name = _heading_for_size(block.font_size or 11.0)
+        tag_name = _heading_for_size(
+            block.font_size or 11.0, body_size, len(block.text)
+        )
         tags.append(
             StructureTag(
                 name=tag_name,  # type: ignore[arg-type]
@@ -117,6 +175,59 @@ def _structure_from_ocr(ocr: OCRResult) -> list[StructureTag]:
     return tags
 
 
+def _doc_body_size(doc: fitz.Document) -> float:
+    """Length-weighted dominant span size across the whole document."""
+    weighted: list[tuple[float, int]] = []
+    for page in doc:
+        for block in page.get_text("dict").get("blocks", []):
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines", []):
+                for span in line.get("spans", []):
+                    text = span.get("text", "").strip()
+                    if text:
+                        weighted.append((span.get("size", 11.0), len(text)))
+    return _body_font_size(weighted)
+
+
+def _match_description(
+    alt_text: Optional[AltTextResult],
+    page_index: int,
+    img_idx: int,
+    rect: fitz.Rect,
+):
+    """Find the alt-text description for an image placement.
+
+    Prefer geometric matching: the alt-text agent may have enumerated a
+    different working copy of the document (the orchestrator re-distills
+    fonts through Ghostscript), so image indexes can drift while the
+    placement rects stay put. Fall back to the (page, index) pair for
+    descriptions that carry no bbox.
+    """
+    if alt_text is None:
+        return None
+    best = None
+    best_dist = 24.0  # max total corner drift (PDF points) for a match
+    for desc in alt_text.descriptions:
+        if desc.page != page_index or desc.bbox is None:
+            continue
+        dist = (
+            abs(desc.bbox.x0 - rect.x0)
+            + abs(desc.bbox.y0 - rect.y0)
+            + abs(desc.bbox.x1 - rect.x1)
+            + abs(desc.bbox.y1 - rect.y1)
+        )
+        if dist < best_dist:
+            best_dist = dist
+            best = desc
+    if best is not None:
+        return best
+    for desc in alt_text.descriptions:
+        if desc.page == page_index and desc.image_index == img_idx:
+            return desc
+    return None
+
+
 def _structure_from_born_digital(
     pdf_path: Path,
     alt_text: Optional[AltTextResult],
@@ -124,12 +235,9 @@ def _structure_from_born_digital(
     """Build structure tree from born-digital text spans."""
     tags: list[StructureTag] = []
     warnings: list[str] = []
-    alt_map: dict[tuple[int, int], str] = {}
-    if alt_text:
-        for desc in alt_text.descriptions:
-            alt_map[(desc.page, desc.image_index)] = desc.alt_text
 
     with fitz.open(str(pdf_path)) as doc:
+        body_size = _doc_body_size(doc)
         for page_index in range(doc.page_count):
             page = doc[page_index]
             page_height = page.rect.height
@@ -226,7 +334,9 @@ def _structure_from_born_digital(
                     (
                         rect,
                         StructureTag(
-                            name=_heading_for_size(max_size),  # type: ignore[arg-type]
+                            name=_heading_for_size(  # type: ignore[arg-type]
+                                max_size, body_size, len(text)
+                            ),
                             text=text,
                             bbox=_bbox_from_fitz(rect, page_index),
                         ),
@@ -272,46 +382,32 @@ def _structure_from_born_digital(
 
             # Images as figures
             img_idx = 0
+            seen_xrefs: set = set()
             for img_info in page.get_images(full=True):
                 xref = img_info[0]
+                if xref in seen_xrefs:
+                    continue
+                seen_xrefs.add(xref)
                 rects = page.get_image_rects(xref)
                 if not rects:
                     continue
                 rect = rects[0]
-                alt = alt_map.get((page_index, img_idx), "")
-                if alt_text:
-                    for desc in alt_text.descriptions:
-                        if desc.page == page_index and desc.image_index == img_idx:
-                            if desc.kind.value == "decorative":
-                                tags.append(
-                                    StructureTag(
-                                        name="Artifact",
-                                        bbox=_bbox_from_fitz(rect, page_index),
-                                    )
-                                )
-                                img_idx += 1
-                                continue
-                            alt = desc.alt_text
-                            break
+                desc = _match_description(alt_text, page_index, img_idx, rect)
+                img_idx += 1
+                if desc is not None and desc.kind.value == "decorative":
+                    tags.append(
+                        StructureTag(
+                            name="Artifact",
+                            bbox=_bbox_from_fitz(rect, page_index),
+                        )
+                    )
+                    continue
                 tags.append(
                     StructureTag(
                         name="Figure",
-                        alt_text=alt or None,
+                        alt_text=(desc.alt_text or None) if desc else None,
                         bbox=_bbox_from_fitz(rect, page_index),
                     )
-                )
-                img_idx += 1
-
-    # Reading order check: headings should not decrease then increase drastically
-    heading_nums = []
-    for tag in tags:
-        if tag.name in {"H1", "H2", "H3", "H4", "H5", "H6"}:
-            heading_nums.append(int(tag.name[1]))
-    if heading_nums:
-        for i in range(1, len(heading_nums)):
-            if heading_nums[i] > heading_nums[i - 1] + 1:
-                warnings.append(
-                    f"Heading level jumps from H{heading_nums[i-1]} to H{heading_nums[i]}"
                 )
 
     return tags, warnings
@@ -352,12 +448,31 @@ def tag_document(
         output_path = pdf_path.with_name(f"{pdf_path.stem}_tagged.pdf")
     output_path = Path(output_path)
 
+    # PDF/UA-1 7.21.4.1: every rendered font must be embedded. Re-distill
+    # through Ghostscript when available; otherwise the audit reports the
+    # unembedded fonts and the document escalates instead of publishing.
+    working_pdf = pdf_path
+    _tmp_dir: Optional[tempfile.TemporaryDirectory] = None
+    try:
+        if find_unembedded_fonts(pdf_path) and not has_form_fields(pdf_path):
+            _tmp_dir = tempfile.TemporaryDirectory(prefix="fontembed_")
+            candidate = Path(_tmp_dir.name) / pdf_path.name
+            if embed_fonts(pdf_path, candidate) and not find_unembedded_fonts(
+                candidate
+            ):
+                working_pdf = candidate
+    except Exception:
+        working_pdf = pdf_path
+
     if ocr_result is not None:
         structure = _structure_from_ocr(ocr_result)
         extra_warnings: list[str] = []
     else:
-        structure, extra_warnings = _structure_from_born_digital(pdf_path, alt_text)
+        structure, extra_warnings = _structure_from_born_digital(
+            working_pdf, alt_text
+        )
 
+    _normalize_heading_levels(structure)
     reading_ok, order_warnings = _check_reading_order(structure)
     all_warnings = extra_warnings + order_warnings
 
@@ -369,7 +484,9 @@ def tag_document(
         reading_order_warnings=all_warnings,
     )
 
-    write_tagged_pdf(pdf_path, tagged, output_path, title=title, lang=lang)
+    write_tagged_pdf(working_pdf, tagged, output_path, title=title, lang=lang)
+    if _tmp_dir is not None:
+        _tmp_dir.cleanup()
     return tagged
 
 

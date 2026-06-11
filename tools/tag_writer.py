@@ -30,6 +30,7 @@ Week 8 additions:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Optional, Union
 
@@ -220,6 +221,7 @@ def _inject_mcids(
     mcid_elems: list[pikepdf.Object] = []
     elem_open: Optional[object] = None  # StructElem of the open BDC, or
     # "artifact" sentinel when an /Artifact BMC is open, or None.
+    mc_keep_stack: list[bool] = []  # pre-existing BMC/BDC: kept or dropped
     ctm = _Mat()
     ctm_stack: list[_Mat] = []
     tm = _Mat()
@@ -380,10 +382,26 @@ def _inject_mcids(
             new_instr.append(
                 pikepdf.ContentStreamInstruction([], Operator("EMC"))
             )
-        elif op in ("BMC", "BDC", "EMC"):
-            # Pre-existing marked content: never nest ours into it.
-            close_seq()
-            new_instr.append(instr)
+        elif op in ("BMC", "BDC"):
+            # Pre-existing marked content. The source structure tree is
+            # replaced wholesale, so original tag/artifact sequences can
+            # only produce illegal nesting around ours (ISO 14289-1 7.1:
+            # tagged content inside Artifact and vice versa). Drop them —
+            # except optional-content /OC blocks, which control visibility.
+            keep = (
+                op == "BDC"
+                and len(operands) >= 1
+                and str(operands[0]) == "/OC"
+            )
+            mc_keep_stack.append(keep)
+            if keep:
+                close_seq()
+                new_instr.append(instr)
+        elif op == "EMC":
+            keep = mc_keep_stack.pop() if mc_keep_stack else False
+            if keep:
+                close_seq()
+                new_instr.append(instr)
         else:
             new_instr.append(instr)
 
@@ -451,7 +469,11 @@ def _tag_annotations(
         elif subtype == "/Widget":
             role = "/Form"
         elif subtype == "/Popup":
-            continue  # explicitly exempt from structure (ISO 14289-1)
+            # Explicitly exempt from structure (ISO 14289-1); a stale key
+            # would dangle once the ParentTree is rebuilt.
+            if "/StructParent" in annot:
+                del annot["/StructParent"]
+            continue
         else:
             role = "/Annot"
 
@@ -476,6 +498,51 @@ def _tag_annotations(
         extra_doc_kids.append(elem)
         next_key += 1
     return next_key
+
+
+def _fix_font_dicts(pdf: pikepdf.Pdf) -> None:
+    """Repair embedded-font dictionaries that violate PDF/UA font rules.
+
+    - CIDFontType2 fonts must carry an explicit /CIDToGIDMap
+      (ISO 32000-1 Table 117; veraPDF UA-1 7.21.3.2). /Identity is the
+      spec default, so making it explicit never changes rendering.
+    - A /CIDSet stream that omits glyphs fails veraPDF 7.21.4.2; the
+      entry is optional in PDF/UA-1, so dropping it is the standard
+      lossless repair.
+    """
+    for obj in pdf.objects:
+        try:
+            if not isinstance(obj, pikepdf.Dictionary):
+                continue
+            if (
+                str(obj.get("/Subtype", "")) == "/CIDFontType2"
+                and "/CIDToGIDMap" not in obj
+            ):
+                obj["/CIDToGIDMap"] = Name("/Identity")
+            if str(obj.get("/Type", "")) == "/FontDescriptor" and "/CIDSet" in obj:
+                del obj["/CIDSet"]
+        except Exception:
+            continue
+
+
+def _normalize_xmp_about(pdf: pikepdf.Pdf) -> None:
+    """Give every XMP rdf:Description the same (empty) rdf:about.
+
+    Acrobat-era producers write rdf:about="uuid:..."; pikepdf appends new
+    properties under rdf:about="". veraPDF then treats them as different
+    resources and reports dc:title / pdfuaid:part as missing even though
+    both are present (clauses 7.1 and 5).
+    """
+    try:
+        raw = pdf.Root["/Metadata"].read_bytes()
+        fixed = re.sub(rb'rdf:about="[^"]*"', b'rdf:about=""', raw)
+        if fixed != raw:
+            stream = pdf.make_stream(fixed)
+            stream["/Type"] = Name("/Metadata")
+            stream["/Subtype"] = Name("/XML")
+            pdf.Root["/Metadata"] = stream
+    except Exception:
+        pass
 
 
 def _resolve_title(
@@ -534,10 +601,13 @@ def write_tagged_pdf(
             meta["{http://purl.org/dc/elements/1.1/}title"] = doc_title
             # PDF/UA identifier (ISO 14289-1 clause 5)
             meta["{http://www.aiim.org/pdfua/ns/id/}part"] = "1"
+        _normalize_xmp_about(pdf)
         try:
             pdf.docinfo["/Title"] = String(doc_title)
         except Exception:
             pass
+
+        _fix_font_dicts(pdf)
 
         # Structure tree: /StructTreeRoot -> /Document -> tagged content.
         struct_tree_root = pdf.make_indirect(
@@ -574,6 +644,11 @@ def write_tagged_pdf(
                 page_height = mediabox[3] - mediabox[1]
             except Exception:
                 page_height = 792.0
+
+            # Stale keys from a replaced source structure tree would point
+            # into the wrong slots of our rebuilt /ParentTree.
+            if "/StructParents" in page.obj:
+                del page.obj["/StructParents"]
 
             page_leaves = [lf for lf in leaves if lf.page == page_index]
             mcid_elems = _inject_mcids(pdf, page, page_height, page_leaves)

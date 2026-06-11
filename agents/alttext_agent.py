@@ -19,7 +19,12 @@ from typing import Optional, Union
 import fitz  # PyMuPDF
 from PIL import Image
 
-from models.schemas import AltTextResult, ImageDescription, ImageKind
+from models.schemas import (
+    AltTextResult,
+    BoundingBox,
+    ImageDescription,
+    ImageKind,
+)
 from tools import llm_client
 
 
@@ -162,6 +167,16 @@ def _extract_images(pdf_path: Path) -> list[_ExtractedImage]:
     return images
 
 
+def _bbox_of(img: _ExtractedImage) -> BoundingBox:
+    return BoundingBox(
+        x0=img.rect.x0,
+        y0=img.rect.y0,
+        x1=img.rect.x1,
+        y1=img.rect.y1,
+        page=img.page,
+    )
+
+
 def _heuristic_describe(img: _ExtractedImage) -> ImageDescription:
     """Offline fallback when no LLM key is available."""
     if img.area_ratio < DECORATIVE_AREA_RATIO:
@@ -171,6 +186,7 @@ def _heuristic_describe(img: _ExtractedImage) -> ImageDescription:
             kind=ImageKind.DECORATIVE,
             alt_text="",
             surrounding_context_used=bool(img.context_before or img.context_after),
+            bbox=_bbox_of(img),
         )
 
     context = " ".join(filter(None, [img.context_before, img.context_after])).lower()
@@ -197,6 +213,7 @@ def _heuristic_describe(img: _ExtractedImage) -> ImageDescription:
         kind=kind,
         alt_text=alt_text[:250],
         surrounding_context_used=bool(img.context_before or img.context_after),
+        bbox=_bbox_of(img),
     )
 
 
@@ -240,6 +257,7 @@ def _llm_describe(img: _ExtractedImage) -> Optional[ImageDescription]:
             alt_text=alt_text[:500],
             mathml=data.get("mathml"),
             surrounding_context_used=bool(img.context_before or img.context_after),
+            bbox=_bbox_of(img),
         ), response
     except Exception:
         return None

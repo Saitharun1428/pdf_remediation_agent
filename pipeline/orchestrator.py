@@ -18,6 +18,7 @@ from agents.triage_agent import triage
 from agents.verification_agent import verify
 from models.schemas import FormFixResult, PipelineState, RouteTo
 from tools.form_fixer import fix_form_fields
+from tools.text_layer import add_text_layer
 
 
 PathLike = Union[str, Path]
@@ -54,6 +55,9 @@ def run_pipeline(
         )
         return state
 
+    tagging_input = pdf_path
+    _tmp_dir: tempfile.TemporaryDirectory | None = None
+
     ocr_result = None
     if route == RouteTo.OCR_PIPELINE.value:
         try:
@@ -69,10 +73,21 @@ def run_pipeline(
             )
             return state
 
+        # Write the recognised text invisibly into a working copy: an
+        # image-only page has no text operators, so without this the
+        # tagged output is unreadable by assistive technology no matter
+        # what the structure tree says.
+        try:
+            _tmp_dir = tempfile.TemporaryDirectory(prefix="remediate_")
+            text_copy = Path(_tmp_dir.name) / pdf_path.name
+            if add_text_layer(pdf_path, text_copy, state.ocr):
+                tagging_input = text_copy
+        except Exception as exc:  # noqa: BLE001
+            state.errors.append(f"OCR text layer failed: {exc!r}")
+            return state
+
     # Form remediation (form route only): tooltips + tab order, applied to a
     # working copy *before* tagging so the tagged output keeps the fixes.
-    tagging_input = pdf_path
-    _tmp_dir: tempfile.TemporaryDirectory | None = None
     if route == RouteTo.FORM_PIPELINE.value:
         try:
             _tmp_dir = tempfile.TemporaryDirectory(prefix="formfix_")

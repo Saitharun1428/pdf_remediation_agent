@@ -129,8 +129,13 @@ def verify(pdf_path: PathLike) -> VerificationReport:
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
     issues = run_all_checks(pdf_path)
-    issues.extend(_audit_issues(pdf_path, issues))
+    audit_extra = _audit_issues(pdf_path, issues)
+    issues.extend(audit_extra)
     score = _compute_score(issues)
+    # An audit error is a hard PDF/UA-1 failure (veraPDF would reject the
+    # file); whatever the WCAG arithmetic says, it must not auto-publish.
+    if any(i.severity == Severity.MAJOR for i in audit_extra):
+        score = min(score, 89)
     decision = _decide(score)
     passed = _passed_checks(issues)
     fix_minutes = _estimate_fix_minutes(issues) if issues else None

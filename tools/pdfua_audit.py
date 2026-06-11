@@ -235,6 +235,94 @@ def audit_pdf(pdf_path: PathLike) -> AuditReport:
                                  f"{th_without_scope} TH cell(s) lack a "
                                  "/Scope attribute"))
 
+        # --- 7.21: fonts -------------------------------------------------------
+        unembedded: set[str] = set()
+        cid_without_map = 0
+        type0_without_tounicode: set[str] = set()
+        for obj in pdf.objects:
+            try:
+                if not isinstance(obj, pikepdf.Dictionary):
+                    continue
+                if (
+                    str(obj.get("/Subtype", "")) == "/CIDFontType2"
+                    and "/CIDToGIDMap" not in obj
+                ):
+                    cid_without_map += 1
+                if str(obj.get("/Type", "")) != "/Font":
+                    continue
+                subtype = str(obj.get("/Subtype", ""))
+                if subtype == "/Type3":
+                    continue
+                font = obj
+                if subtype == "/Type0":
+                    # Composite fonts have no standard encoding to fall
+                    # back on: without /ToUnicode the text cannot be
+                    # mapped to characters at all (veraPDF 7.21.7).
+                    if "/ToUnicode" not in obj:
+                        type0_without_tounicode.add(
+                            str(obj.get("/BaseFont", "?")).lstrip("/")
+                        )
+                    descendants = obj.get("/DescendantFonts", None)
+                    if descendants is None or len(descendants) == 0:
+                        continue
+                    font = descendants[0]
+                elif subtype == "/TrueType":
+                    # A simple TrueType font with neither an /Encoding
+                    # nor a /ToUnicode map is symbolic-only: character
+                    # codes cannot be mapped to Unicode (veraPDF 7.21.7).
+                    if "/ToUnicode" not in obj and "/Encoding" not in obj:
+                        type0_without_tounicode.add(
+                            str(obj.get("/BaseFont", "?")).lstrip("/")
+                        )
+                fd = font.get("/FontDescriptor", None)
+                if fd is None or not any(
+                    key in fd
+                    for key in ("/FontFile", "/FontFile2", "/FontFile3")
+                ):
+                    unembedded.add(str(font.get("/BaseFont", "?")).lstrip("/"))
+            except Exception:
+                continue
+        if unembedded:
+            add(AuditFinding("UA1-7.21-font-embed", "error",
+                             "Font(s) used for rendering are not embedded: "
+                             f"{sorted(unembedded)}"))
+        if cid_without_map:
+            add(AuditFinding("UA1-7.21-cidtogidmap", "error",
+                             f"{cid_without_map} CIDFontType2 font(s) lack a "
+                             "/CIDToGIDMap entry"))
+        if type0_without_tounicode:
+            add(AuditFinding("UA1-7.21-tounicode", "error",
+                             "Font(s) lack a usable Unicode mapping "
+                             "(no /ToUnicode; text is not extractable): "
+                             f"{sorted(type0_without_tounicode)[:8]}"))
+
+        # --- 7.4.2: heading level sequence ------------------------------------
+        if stroot is not None:
+            heading_levels: list[int] = []
+            _walk_struct_elems(
+                stroot,
+                lambda e: heading_levels.append(
+                    int(str(e.get("/S", ""))[2])
+                )
+                if str(e.get("/S", "")) in
+                ("/H1", "/H2", "/H3", "/H4", "/H5", "/H6") else None,
+            )
+            heading_problems: list[str] = []
+            if heading_levels and heading_levels[0] != 1:
+                heading_problems.append(
+                    f"first heading is H{heading_levels[0]}, not H1"
+                )
+            for i in range(1, len(heading_levels)):
+                if heading_levels[i] > heading_levels[i - 1] + 1:
+                    heading_problems.append(
+                        f"H{heading_levels[i - 1]} is followed by "
+                        f"H{heading_levels[i]} (skipped level)"
+                    )
+            if heading_problems:
+                add(AuditFinding("UA1-7.4-headings", "error",
+                                 "Heading levels violate ISO 14289-1 7.4.2: "
+                                 + "; ".join(heading_problems[:5])))
+
         # --- 7.18: annotations -----------------------------------------------
         links_untagged = 0
         links_without_contents = 0

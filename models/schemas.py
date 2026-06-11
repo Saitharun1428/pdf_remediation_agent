@@ -174,6 +174,12 @@ class ImageDescription(BaseModel):
     )
     mathml: Optional[str] = None  # only for equations
     surrounding_context_used: bool = False
+    bbox: Optional[BoundingBox] = Field(
+        default=None,
+        description="Placement rect on the page. Lets the tagging agent "
+                    "match descriptions geometrically: indexes drift when "
+                    "the two agents enumerate different working copies.",
+    )
 
 
 class AltTextResult(BaseModel):
