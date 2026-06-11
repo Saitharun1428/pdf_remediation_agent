@@ -27,6 +27,8 @@ from tools.font_embedder import (
     find_unembedded_fonts,
     has_form_fields,
 )
+from tools.glyph_recovery import recover_missing_unicode, transfer_tounicode
+from tools.unicode_mapper import ensure_simple_tounicode
 from tools.tag_writer import write_tagged_pdf
 
 
@@ -438,6 +440,7 @@ def tag_document(
     output_path: Optional[PathLike] = None,
     title: Optional[str] = None,
     lang: Optional[str] = None,
+    use_llm: bool = False,
 ) -> TaggedDocument:
     """Write a tagged PDF and return its structure tree."""
     pdf_path = Path(pdf_path)
@@ -448,21 +451,49 @@ def tag_document(
         output_path = pdf_path.with_name(f"{pdf_path.stem}_tagged.pdf")
     output_path = Path(output_path)
 
+    working_pdf = pdf_path
+    _tmp_dir = tempfile.TemporaryDirectory(prefix="tagprep_")
+
+    # Cipher-font Unicode recovery runs BEFORE Ghostscript: the original
+    # file carries the true /W glyph widths the metric validators need
+    # (pdfwrite rewrites them to substitute-font values), and pdfwrite
+    # carries an existing /ToUnicode through to the substituted font.
+    try:
+        recovered = Path(_tmp_dir.name) / f"unicode_{pdf_path.name}"
+        rec_report = recover_missing_unicode(
+            working_pdf, recovered, use_llm=use_llm
+        )
+        if rec_report.fonts_fixed:
+            working_pdf = recovered
+    except Exception:
+        pass
+
     # PDF/UA-1 7.21.4.1: every rendered font must be embedded. Re-distill
     # through Ghostscript when available; otherwise the audit reports the
     # unembedded fonts and the document escalates instead of publishing.
-    working_pdf = pdf_path
-    _tmp_dir: Optional[tempfile.TemporaryDirectory] = None
     try:
-        if find_unembedded_fonts(pdf_path) and not has_form_fields(pdf_path):
-            _tmp_dir = tempfile.TemporaryDirectory(prefix="fontembed_")
+        if find_unembedded_fonts(working_pdf) and not has_form_fields(
+            working_pdf
+        ):
+            # pdfwrite may rebuild a simple WinAnsi font as a symbolic
+            # subset with the encoding dropped; an explicit /ToUnicode
+            # added now survives the rebuild (codes get remapped).
+            prepped = Path(_tmp_dir.name) / f"enc_{pdf_path.name}"
+            if ensure_simple_tounicode(working_pdf, prepped):
+                working_pdf = prepped
+            pre_gs = working_pdf
             candidate = Path(_tmp_dir.name) / pdf_path.name
-            if embed_fonts(pdf_path, candidate) and not find_unembedded_fonts(
+            if embed_fonts(working_pdf, candidate) and not find_unembedded_fonts(
                 candidate
             ):
                 working_pdf = candidate
+                # pdfwrite sometimes rebuilds an embedded subset without
+                # its /ToUnicode; the pre-distill file is the oracle.
+                patched = Path(_tmp_dir.name) / f"tu_{pdf_path.name}"
+                if transfer_tounicode(pre_gs, candidate, patched):
+                    working_pdf = patched
     except Exception:
-        working_pdf = pdf_path
+        pass
 
     if ocr_result is not None:
         structure = _structure_from_ocr(ocr_result)
@@ -485,8 +516,7 @@ def tag_document(
     )
 
     write_tagged_pdf(working_pdf, tagged, output_path, title=title, lang=lang)
-    if _tmp_dir is not None:
-        _tmp_dir.cleanup()
+    _tmp_dir.cleanup()
     return tagged
 
 

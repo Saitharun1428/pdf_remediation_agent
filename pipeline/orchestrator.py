@@ -128,6 +128,7 @@ def run_pipeline(
                 output_path=output_path,
                 title=title,
                 lang=lang,
+                use_llm=use_llm,
             )
         except Exception as exc:  # noqa: BLE001
             state.errors.append(f"Tagging agent failed: {exc!r}")
