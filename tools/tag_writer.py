@@ -38,6 +38,7 @@ import pikepdf
 from pikepdf import Dictionary, Name, Operator, String
 
 from models.schemas import StructureTag, TaggedDocument
+from tools.unicode_mapper import synthesize_tounicode
 
 
 PathLike = Union[str, Path]
@@ -545,6 +546,71 @@ def _normalize_xmp_about(pdf: pikepdf.Pdf) -> None:
         pass
 
 
+def _add_outline(pdf: pikepdf.Pdf, structure: list[StructureTag]) -> int:
+    """Generate document bookmarks from H1–H3 headings (WCAG 2.4.5).
+
+    Long documents without an outline escalate as 'no bookmarks'; the
+    heading structure the tagging agent already extracted is exactly the
+    outline a sighted user would skim, so write it as one. An existing
+    outline is always kept.
+    """
+    try:
+        existing = pdf.Root.get("/Outlines", None)
+        if existing is not None and existing.get("/First", None) is not None:
+            return 0
+    except Exception:
+        return 0
+
+    entries: list[tuple[int, str, int, float]] = []
+
+    def walk(tags: list[StructureTag]) -> None:
+        for tag in tags:
+            if (
+                tag.name in ("H1", "H2", "H3")
+                and tag.text
+                and tag.bbox is not None
+            ):
+                entries.append(
+                    (
+                        int(tag.name[1]),
+                        tag.text.strip()[:80],
+                        tag.bbox.page,
+                        tag.bbox.y0,
+                    )
+                )
+            walk(tag.children)
+
+    walk(structure)
+    if not entries:
+        return 0
+
+    added = 0
+    with pdf.open_outline() as outline:
+        stack: list[tuple[int, pikepdf.OutlineItem]] = []
+        for level, title_text, page_index, y_top in entries:
+            if page_index < 0 or page_index >= len(pdf.pages):
+                continue
+            page = pdf.pages[page_index]
+            try:
+                mediabox = [float(v) for v in page.obj["/MediaBox"]]
+                top = mediabox[3] - y_top
+            except Exception:
+                top = 792.0 - y_top
+            dest = pikepdf.Array(
+                [page.obj, Name("/XYZ"), 0, round(top, 2), 0]
+            )
+            item = pikepdf.OutlineItem(title_text, destination=dest)
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            if stack:
+                stack[-1][1].children.append(item)
+            else:
+                outline.root.append(item)
+            stack.append((level, item))
+            added += 1
+    return added
+
+
 def _resolve_title(
     pdf: pikepdf.Pdf, source_pdf: Path, explicit: Optional[str]
 ) -> str:
@@ -608,6 +674,10 @@ def write_tagged_pdf(
             pass
 
         _fix_font_dicts(pdf)
+        # Fonts Ghostscript embedded (or originals) may still lack the
+        # Unicode mapping PDF/UA 7.21.7 requires; derive it from the
+        # embedded font program instead of escalating to a human.
+        synthesize_tounicode(pdf)
 
         # Structure tree: /StructTreeRoot -> /Document -> tagged content.
         struct_tree_root = pdf.make_indirect(
@@ -674,6 +744,7 @@ def write_tagged_pdf(
         struct_tree_root["/ParentTreeNextKey"] = next_key
 
         pdf.Root["/StructTreeRoot"] = struct_tree_root
+        _add_outline(pdf, tagged.structure)
         pdf.save(str(output_pdf))
 
 
