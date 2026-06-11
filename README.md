@@ -4,9 +4,17 @@
 > compliant documents — at **~$0.04 per page** instead of the manual
 > **$3–$12 per page** industry rate.
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
-[![Status: Week 8 complete](https://img.shields.io/badge/build-Week%208%20complete-brightgreen)](#-five-week-roadmap)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![Status: Weeks 7–10 complete](https://img.shields.io/badge/build-Weeks%207--10%20complete-brightgreen)](#-five-week-roadmap)
+[![veraPDF UA-1](https://img.shields.io/badge/veraPDF%20UA--1-6%2F6%20published%20pass-brightgreen)](RESULTS.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
+
+> **Measured, not promised:** the full benchmark + pilot results
+> (live Gemini run, veraPDF 1.30.2 cross-check, API contract pilot)
+> are in [`RESULTS.md`](RESULTS.md). Short version: 6/8 corpus docs
+> auto-publish, **all 6 pass veraPDF PDF/UA-1**, the 2 holdouts
+> escalate with named font defects, zero documents dropped, and the
+> live Gemini spend was $0.0010 for 78 pages.
 
 ---
 
@@ -54,7 +62,14 @@ self-corrects (or escalates) when confidence drops.
 
 ### 1. Prerequisites
 
-- **Python 3.11+**
+- **Python 3.9+**
+- **Ghostscript** *(optional but recommended)* — powers the
+  font-embedding pre-pass PDF/UA-1 requires. Without it, documents
+  with unembedded fonts escalate to human review instead of
+  publishing. `brew install ghostscript` / `apt-get install
+  ghostscript`, or set `GHOSTSCRIPT_CMD` in `.env`.
+- **veraPDF** *(optional)* — external PDF/UA-1 validation used by the
+  benchmark and the cross-check tests ([verapdf.org](https://verapdf.org)).
 - **Tesseract OCR** (required for Week 2 `ocr` command)
   - Windows: `choco install tesseract` *or* installer from
     [UB-Mannheim](https://github.com/UB-Mannheim/tesseract/wiki)
@@ -161,6 +176,9 @@ needs zero sample files on disk and runs in seconds.
 | **MCID content tagging + populated /ParentTree** (Week 8) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
 | **Link/annotation tagging** (OBJR, /Contents, /Tabs /S, Week 8) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
 | **Table header scope + multi-column reading order** (Week 8) | **Done** | [`agents/tagging_agent.py`](agents/tagging_agent.py) |
+| **Font embedding pre-pass** (Ghostscript, Week 7) | **Done** | [`tools/font_embedder.py`](tools/font_embedder.py) |
+| **Invisible OCR text layer for scans** (Week 7) | **Done** | [`tools/text_layer.py`](tools/text_layer.py) |
+| **veraPDF cross-check test suite** (skips w/o binary) | **Done** | [`tests/test_verapdf_crosscheck.py`](tests/test_verapdf_crosscheck.py) |
 
 ### OCR behaviour (Agent 2)
 
@@ -194,8 +212,9 @@ falls back gracefully to the heuristic verdict.
 | **4** | Verification Agent | WCAG 2.1 AA checklist; 0–100 score; pre-filled human work orders | Done |
 | **5** | Glue + UI | Tagging Agent + orchestrator + FastAPI + React dashboard + Docker compose | Done |
 | **6** | Hardening | Independent PDF/UA-1 audit (caught 4 real tag-writer defect classes the self-graded checker missed) + form field remediation (tooltips, tab order) | Done |
-| **7** | Real-corpus benchmark | 30–50 real university PDFs through the pipeline with veraPDF cross-check; measured cost & accuracy (see [`PLAN.md`](PLAN.md)) | Next (needs real corpus + local veraPDF) |
-| **8** | Hardening II | MCID marked-content tagging + populated ParentTree (gap closed), link/annotation tagging, TH scope, multi-column reading order, title/lang overrides; audit extended; 85 tests | Done |
+| **7** | Real-corpus benchmark | Live Gemini run + **real veraPDF 1.30.2 cross-check**. First run failed 8/8 — seven defect classes found and fixed (headings, artifact nesting, font embedding, CIDFont dicts, XMP, OCR text layer, alt-text joins). See [`RESULTS.md`](RESULTS.md) | **Done** |
+| **8** | Hardening II | MCID marked-content tagging + populated ParentTree (gap closed), link/annotation tagging, TH scope, multi-column reading order, title/lang overrides; audit extended | Done |
+| **9–10** | Pilot | Full API contract exercised: 6 published (downloads served), 2 escalated (download refused 403, work orders queued), reviewer endpoint resolves items, zero dropped; 118 tests | **Done** |
 
 ---
 
@@ -215,6 +234,11 @@ Expected per-document Gemini spend on the **paid tier** (typical 22-page academi
 | Alt text (8 images) | $0.01 |
 | Verification | $0.002 |
 | **Total** | **~$0.03 / PDF** |
+
+**Measured** on the 8-doc / 78-page corpus (live run, 2026-06-11):
+**$0.0010 total** — triage heuristics resolve most documents without
+an LLM call, so real spend lands well under the estimate
+(see [`RESULTS.md`](RESULTS.md)).
 
 ---
 

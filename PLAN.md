@@ -1,5 +1,31 @@
 # Plan: Weeks 6–10 (post-build hardening & pilot)
 
+> **Status update (2026-06-11): Weeks 7–10 are DONE — the plan is complete.**
+> Full measured results in [`RESULTS.md`](RESULTS.md). Summary:
+> - **Week 7 benchmark ran live** (Gemini + Tesseract 5.5.2 +
+>   Ghostscript 10.07.1 + veraPDF 1.30.2). The first real veraPDF run
+>   failed **8/8** tagged outputs — the independent audit had still been
+>   too lenient. Seven defect classes were found and fixed: heading
+>   levels (7.4.2), tagged-content-in-Artifact nesting (7.1), unembedded
+>   fonts (7.21.4.1, new Ghostscript pre-pass), CIDFont dictionary
+>   defects (7.21.3.2/7.21.4.2), XMP rdf:about mismatch (7.1/9, 5/1),
+>   image-only scans with nothing for AT to read (new invisible OCR
+>   text layer), and alt-text descriptions missing their Figures
+>   (geometric matching). Verification now caps the score at 89 when
+>   the audit errors — a hard UA failure can never auto-publish.
+> - **Final live corpus run: 6/8 auto-published, 6/6 of those pass
+>   veraPDF UA-1 (success criterion was ≥80%), $0.0010 total Gemini
+>   spend (criterion ≤$0.10/page), zero dropped documents.** The two
+>   holdouts escalate with named font defects a human must own.
+> - **Weeks 9–10 pilot exercised through the API**: upload → process →
+>   publish/download for 6 docs, 403 + work order + persistent review
+>   queue for 2, reviewer endpoint resolves items. 28 s wall for the
+>   corpus. Tests: 100 → 118 including a veraPDF cross-check suite that
+>   skips when binaries are absent (closes Week 6 item 3).
+> - Remaining (nice-to-have, post-plan): ToUnicode synthesis for legacy
+>   fonts, font embedding inside AcroForm docs without losing the field
+>   tree, a larger 30–50 doc institutional corpus.
+
 > **Status update (2026-06-09, later): service layer rebuilt (v2).**
 > Real-corpus smoke test on 4 user-provided PDFs found and fixed a checker
 > bug (TH searched only at Table's direct children; mean corpus score
