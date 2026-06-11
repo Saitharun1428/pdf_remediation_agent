@@ -1,5 +1,42 @@
 # Plan: Weeks 6–10 (post-build hardening & pilot)
 
+> **Status update (2026-06-11, later): post-pilot hardening — the two
+> remaining font-escalation classes are closed.**
+> - **Missing ToUnicode, all three variants found on the corpus:**
+>   1. *Embedded TrueType, no map* — the /ToUnicode CMap is synthesised
+>      by inverting the font program's `cmap` table
+>      (`tools/unicode_mapper.py`). Lossless and deterministic; runs in
+>      the tag-writer post-pass.
+>   2. *Simple WinAnsi fonts through Ghostscript* — pdfwrite rebuilds
+>      them as symbolic subsets with the encoding dropped, so an
+>      encoding-derived /ToUnicode is attached *before* the re-distill
+>      (it survives the rebuild), and a transfer pass re-attaches any
+>      /ToUnicode pdfwrite drops from already-embedded subsets
+>      (`tools/glyph_recovery.py::transfer_tounicode`).
+>   3. *Cipher fonts* — Type0/Identity-H with no map and no font
+>      program (`tools/glyph_recovery.py`). Deterministic solving
+>      first: system-font GID oracle; dictionary words filtered by the
+>      PDF's stored glyph widths against metric clones
+>      (Carlito/Caladea); vote propagation across runs; document-text
+>      disambiguation. The LLM only picks among leftover
+>      multiple-choice shortlists, and every answer must pass
+>      cipher-consistency + plausibility + glyph-width verification or
+>      the document escalates to a human instead.
+> - **Missing bookmarks closed:** outlines are generated from the
+>   extracted H1–H3 structure (WCAG 2.4.5) by `_add_outline` in
+>   `tools/tag_writer.py`; existing outlines are always preserved.
+> - **Verified on real documents:** an 83-page EIS appendix went
+>   89/auto_fix_retry → **100/auto_publish with veraPDF UA-1 PASS**; a
+>   28-page handbook with **14,432** failed veraPDF checks against
+>   clause 7.21.7 went 89 → 97 + PASS. Both solved fully offline.
+> - Also: LLM calls now fall through `FALLBACK_MODELS`
+>   (`tools/llm_client.py`) on 429/5xx, so a free-tier daily cap on one
+>   Gemini model no longer stalls the pipeline; optional
+>   `ORACLE_FONT_DIR` points cipher-font recovery at reference fonts.
+> - Still open from the post-plan list: font embedding inside AcroForm
+>   documents (deliberately skipped today to preserve the field tree)
+>   and the larger 30–50 doc institutional corpus.
+
 > **Status update (2026-06-11): Weeks 7–10 are DONE — the plan is complete.**
 > Full measured results in [`RESULTS.md`](RESULTS.md). Summary:
 > - **Week 7 benchmark ran live** (Gemini + Tesseract 5.5.2 +
@@ -22,9 +59,10 @@
 >   queue for 2, reviewer endpoint resolves items. 28 s wall for the
 >   corpus. Tests: 100 → 118 including a veraPDF cross-check suite that
 >   skips when binaries are absent (closes Week 6 item 3).
-> - Remaining (nice-to-have, post-plan): ToUnicode synthesis for legacy
->   fonts, font embedding inside AcroForm docs without losing the field
->   tree, a larger 30–50 doc institutional corpus.
+> - Remaining (nice-to-have, post-plan): ~~ToUnicode synthesis for legacy
+>   fonts~~ (**closed in the post-pilot update above**), font embedding
+>   inside AcroForm docs without losing the field tree, a larger 30–50
+>   doc institutional corpus.
 
 > **Status update (2026-06-09, later): service layer rebuilt (v2).**
 > Real-corpus smoke test on 4 user-provided PDFs found and fixed a checker

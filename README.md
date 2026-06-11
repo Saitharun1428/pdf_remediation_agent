@@ -5,7 +5,7 @@
 > **$3–$12 per page** industry rate.
 
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
-[![Status: Weeks 7–10 complete](https://img.shields.io/badge/build-Weeks%207--10%20complete-brightgreen)](#-five-week-roadmap)
+[![Status: Weeks 1–10 complete, hardening post-pilot](https://img.shields.io/badge/build-Weeks%201--10%20complete%2C%20hardening%20post--pilot-brightgreen)](#-five-week-roadmap)
 [![veraPDF UA-1](https://img.shields.io/badge/veraPDF%20UA--1-6%2F6%20published%20pass-brightgreen)](RESULTS.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
@@ -58,6 +58,57 @@ self-corrects (or escalates) when confidence drops.
 
 ---
 
+## Deep font repair
+
+Fonts were the failure class keeping real documents out of auto-publish:
+veraPDF clause 7.21 (font embedding + Unicode mapping) accounted for both
+pilot holdouts. The tagging agent now repairs fonts in layers —
+deterministic methods first — and escalates to a human whenever a repair
+cannot be verified.
+
+- **Embedding** — documents with unembedded fonts are re-distilled
+  through Ghostscript so every rendered font is embedded (PDF/UA-1
+  7.21.4.1). AcroForm PDFs are skipped: pdfwrite does not reliably
+  preserve the field tree, and the pipeline refuses to trade form
+  fields for a font.
+- **ToUnicode synthesis** ([`tools/unicode_mapper.py`](tools/unicode_mapper.py)) —
+  Type0/Identity-H fonts whose embedded TrueType program carries a
+  `cmap` table get their /ToUnicode CMap by inverting that table:
+  lossless and deterministic, no LLM involved. Simple WinAnsi fonts
+  get an encoding-derived /ToUnicode attached *before* the Ghostscript
+  re-distill so the mapping survives the rebuild (pdfwrite tends to
+  re-emit them as symbolic subsets with the encoding dropped), and a
+  transfer pass re-attaches any /ToUnicode pdfwrite drops from
+  embedded subsets.
+- **Cipher-font recovery** ([`tools/glyph_recovery.py`](tools/glyph_recovery.py)) —
+  the hardest case: a Type0/Identity-H font with no Unicode map and no
+  embedded font program, so its text is a glyph-ID substitution
+  cipher. Recovery is deterministic first: a system-font GID oracle
+  when the named font is installed; otherwise dictionary words
+  filtered by the PDF's stored glyph widths against metric clones
+  (Carlito for Calibri, Caladea for Cambria), vote propagation across
+  text runs, and document-text disambiguation. The LLM is asked only
+  to pick among the leftover multiple-choice shortlists, and every
+  answer — model or not — must pass cipher-consistency, plausibility,
+  and glyph-width verification before a partial /ToUnicode covering
+  exactly the used codes is written. When verification fails, the
+  document escalates to a human instead of publishing a guess.
+- **Bookmarks** — documents without an outline get one generated from
+  the H1–H3 structure the tagging agent already extracts (WCAG 2.4.5).
+  Existing outlines are always preserved.
+- **Model fallback** — a 429 or transient 5xx from the configured
+  Gemini model falls through `FALLBACK_MODELS` in
+  [`tools/llm_client.py`](tools/llm_client.py) (sibling models with
+  separate free-tier quota buckets), so a daily cap on one model
+  doesn't stall the pipeline.
+
+Measured effect on real documents: an 83-page EIS appendix went from
+89/auto_fix_retry to **100/auto_publish with veraPDF UA-1 PASS**; a
+28-page handbook with **14,432** failed veraPDF checks against clause
+7.21.7 went 89 → 97 with veraPDF PASS. Both solved fully offline.
+
+---
+
 ## Quick start
 
 ### 1. Prerequisites
@@ -98,6 +149,16 @@ cp .env.example .env
 # Open .env and add GEMINI_API_KEY=... (free at https://aistudio.google.com/apikey)
 # Week 1 works fine WITHOUT a key — the triage agent runs on pure heuristics.
 ```
+
+Other optional settings in `.env`:
+
+- `GHOSTSCRIPT_CMD` — path to the Ghostscript binary when `gs` is not
+  on PATH (enables the font-embedding re-distill).
+- `ORACLE_FONT_DIR` — directory of reference fonts for cipher-font
+  Unicode recovery, searched in addition to the system font folders.
+  Genuine Office fonts (e.g. Calibri, Cambria) act as GID oracles;
+  metric clones (Carlito, Caladea) verify recovered mappings by glyph
+  width.
 
 ### 4. Run
 
@@ -148,7 +209,7 @@ needs zero sample files on disk and runs in seconds.
 
 ---
 
-## What's built today (Week 8 — complete)
+## What's built today (Weeks 1–10 complete; hardening continues)
 
 | Component | Status | File |
 |---|---|---|
@@ -179,6 +240,9 @@ needs zero sample files on disk and runs in seconds.
 | **Font embedding pre-pass** (Ghostscript, Week 7) | **Done** | [`tools/font_embedder.py`](tools/font_embedder.py) |
 | **Invisible OCR text layer for scans** (Week 7) | **Done** | [`tools/text_layer.py`](tools/text_layer.py) |
 | **veraPDF cross-check test suite** (skips w/o binary) | **Done** | [`tests/test_verapdf_crosscheck.py`](tests/test_verapdf_crosscheck.py) |
+| **Cipher-font Unicode recovery** (deterministic solver + verified LLM fallback, post-pilot) | **Done** | [`tools/glyph_recovery.py`](tools/glyph_recovery.py) |
+| **ToUnicode synthesis + encoding-derived maps** (post-pilot) | **Done** | [`tools/unicode_mapper.py`](tools/unicode_mapper.py) |
+| **Bookmark auto-generation from H1–H3** (WCAG 2.4.5, post-pilot) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
 
 ### OCR behaviour (Agent 2)
 
@@ -215,6 +279,7 @@ falls back gracefully to the heuristic verdict.
 | **7** | Real-corpus benchmark | Live Gemini run + **real veraPDF 1.30.2 cross-check**. First run failed 8/8 — seven defect classes found and fixed (headings, artifact nesting, font embedding, CIDFont dicts, XMP, OCR text layer, alt-text joins). See [`RESULTS.md`](RESULTS.md) | **Done** |
 | **8** | Hardening II | MCID marked-content tagging + populated ParentTree (gap closed), link/annotation tagging, TH scope, multi-column reading order, title/lang overrides; audit extended | Done |
 | **9–10** | Pilot | Full API contract exercised: 6 published (downloads served), 2 escalated (download refused 403, work orders queued), reviewer endpoint resolves items, zero dropped; 118 tests | **Done** |
+| **Post-pilot** | Hardening III | [Deep font repair](#deep-font-repair): ToUnicode synthesis (three variants), cipher-font Unicode recovery, auto-generated bookmarks, LLM model fallback. Measured: 83-page EIS appendix 89 → 100/auto-publish + veraPDF PASS; 28-page handbook (14,432 failed 7.21.7 checks) 89 → 97 + PASS | **Ongoing** |
 
 ---
 
