@@ -24,6 +24,7 @@ from models.schemas import (
 )
 from tools.font_embedder import (
     embed_fonts,
+    embed_fonts_direct,
     find_unembedded_fonts,
     has_form_fields,
 )
@@ -469,8 +470,11 @@ def tag_document(
         pass
 
     # PDF/UA-1 7.21.4.1: every rendered font must be embedded. Re-distill
-    # through Ghostscript when available; otherwise the audit reports the
-    # unembedded fonts and the document escalates instead of publishing.
+    # through Ghostscript when available; fillable forms (and docs left
+    # unfixed when Ghostscript is absent) get surgical direct embedding
+    # instead — it touches only the font objects, so /AcroForm survives.
+    # Anything still unembedded is reported by the audit and the document
+    # escalates instead of publishing.
     try:
         if find_unembedded_fonts(working_pdf) and not has_form_fields(
             working_pdf
@@ -492,6 +496,13 @@ def tag_document(
                 patched = Path(_tmp_dir.name) / f"tu_{pdf_path.name}"
                 if transfer_tounicode(pre_gs, candidate, patched):
                     working_pdf = patched
+        if find_unembedded_fonts(working_pdf):
+            direct = Path(_tmp_dir.name) / f"direct_{pdf_path.name}"
+            if embed_fonts_direct(working_pdf, direct):
+                working_pdf = direct
+                tu_direct = Path(_tmp_dir.name) / f"tudirect_{pdf_path.name}"
+                if ensure_simple_tounicode(working_pdf, tu_direct):
+                    working_pdf = tu_direct
     except Exception:
         pass
 

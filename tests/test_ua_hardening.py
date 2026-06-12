@@ -335,11 +335,15 @@ def test_audit_flags_heading_skip(make_pdf, tmp_path):
     assert any(f.rule == "UA1-7.4-headings" for f in report.errors)
 
 
-def test_audit_error_blocks_auto_publish(form_pdf, tmp_path):
-    # Ghostscript must skip AcroForm documents (it drops the field tree),
-    # so this form keeps its unembedded Helvetica. The audit error has to
-    # cap the score below the auto-publish threshold.
+def test_audit_error_blocks_auto_publish(form_pdf, tmp_path, monkeypatch):
+    # A font that no strategy can embed (Ghostscript skips AcroForm
+    # documents; here the direct substitute embedder is forced to find
+    # nothing) must surface as an audit error that caps the score below
+    # the auto-publish threshold.
     pytest.importorskip("pikepdf")
+    import agents.tagging_agent as ta
+
+    monkeypatch.setattr(ta, "embed_fonts_direct", lambda *a, **k: [])
     output = tmp_path / "tagged.pdf"
     tag_document(form_pdf, output_path=output)
     assert find_unembedded_fonts(output), "fixture should stay unembedded"
