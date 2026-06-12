@@ -68,9 +68,15 @@ cannot be verified.
 
 - **Embedding** — documents with unembedded fonts are re-distilled
   through Ghostscript so every rendered font is embedded (PDF/UA-1
-  7.21.4.1). AcroForm PDFs are skipped: pdfwrite does not reliably
-  preserve the field tree, and the pipeline refuses to trade form
-  fields for a font.
+  7.21.4.1). AcroForm PDFs never go through pdfwrite (it does not
+  reliably preserve the field tree); they get **direct embedding**
+  instead: a metric-compatible substitute (Liberation for
+  Helvetica/Times/Courier/Arial, Carlito for Calibri) is subset with
+  fontTools and written straight into the existing FontDescriptor via
+  pikepdf, leaving every other object — including `/AcroForm` —
+  untouched. The same direct path doubles as the fallback when
+  Ghostscript is not installed. Fonts with no local substitute still
+  escalate to a human.
 - **ToUnicode synthesis** ([`tools/unicode_mapper.py`](tools/unicode_mapper.py)) —
   Type0/Identity-H fonts whose embedded TrueType program carries a
   `cmap` table get their /ToUnicode CMap by inverting that table:
@@ -159,6 +165,10 @@ Other optional settings in `.env`:
   Genuine Office fonts (e.g. Calibri, Cambria) act as GID oracles;
   metric clones (Carlito, Caladea) verify recovered mappings by glyph
   width.
+- `EMBED_FONT_DIR` — directory of substitute `.ttf` files for the
+  AcroForm-safe direct font embedder (Liberation Sans/Serif/Mono,
+  Carlito, Caladea). `.localtools/fonts` and `ORACLE_FONT_DIR` are
+  searched by default.
 
 ### 4. Run
 
@@ -238,6 +248,7 @@ needs zero sample files on disk and runs in seconds.
 | **Link/annotation tagging** (OBJR, /Contents, /Tabs /S, Week 8) | **Done** | [`tools/tag_writer.py`](tools/tag_writer.py) |
 | **Table header scope + multi-column reading order** (Week 8) | **Done** | [`agents/tagging_agent.py`](agents/tagging_agent.py) |
 | **Font embedding pre-pass** (Ghostscript, Week 7) | **Done** | [`tools/font_embedder.py`](tools/font_embedder.py) |
+| **AcroForm-safe direct font embedding** (fontTools subset into the live FontDescriptor, post-pilot) | **Done** | [`tools/font_embedder.py`](tools/font_embedder.py) |
 | **Invisible OCR text layer for scans** (Week 7) | **Done** | [`tools/text_layer.py`](tools/text_layer.py) |
 | **veraPDF cross-check test suite** (skips w/o binary) | **Done** | [`tests/test_verapdf_crosscheck.py`](tests/test_verapdf_crosscheck.py) |
 | **Cipher-font Unicode recovery** (deterministic solver + verified LLM fallback, post-pilot) | **Done** | [`tools/glyph_recovery.py`](tools/glyph_recovery.py) |
@@ -280,6 +291,7 @@ falls back gracefully to the heuristic verdict.
 | **8** | Hardening II | MCID marked-content tagging + populated ParentTree (gap closed), link/annotation tagging, TH scope, multi-column reading order, title/lang overrides; audit extended | Done |
 | **9–10** | Pilot | Full API contract exercised: 6 published (downloads served), 2 escalated (download refused 403, work orders queued), reviewer endpoint resolves items, zero dropped; 118 tests | **Done** |
 | **Post-pilot** | Hardening III | [Deep font repair](#deep-font-repair): ToUnicode synthesis (three variants), cipher-font Unicode recovery, auto-generated bookmarks, LLM model fallback. Measured: 83-page EIS appendix 89 → 100/auto-publish + veraPDF PASS; 28-page handbook (14,432 failed 7.21.7 checks) 89 → 97 + PASS | **Ongoing** |
+| **Post-pilot II** | AcroForm fonts | Direct font embedding for fillable forms (the last pilot holdout): metric-compatible substitutes subset into the existing FontDescriptor, field tree untouched. Corpus now **8/8 auto-publish, 8/8 veraPDF UA-1 PASS**; 184 tests | **Done** |
 
 ---
 

@@ -1,5 +1,16 @@
 # Measured results — Weeks 7–10 (2026-06-11)
 
+> **Post-pilot update (2026-06-11, evening): both holdouts are closed.**
+> The Nonprofits handbook was solved by cipher-font Unicode recovery
+> (89 → 97 + veraPDF PASS, see PLAN.md), and `form_sample.pdf` by
+> AcroForm-safe direct font embedding — a fontTools subset of a
+> metric-compatible substitute written into the live FontDescriptor,
+> leaving the field tree untouched (89 → **100/auto_publish + veraPDF
+> UA-1 PASS**, both fields verified live). Offline re-run of this same
+> corpus: **8/8 auto-publish, 8/8 veraPDF UA-1 PASS, zero
+> escalations.** The per-document table below is preserved as the
+> measured pilot baseline.
+
 Everything below was measured on this machine with real binaries:
 Tesseract 5.5.2, Ghostscript 10.07.1, veraPDF 1.30.2 (`--flavour ua1`),
 Gemini 2.5 Flash (live API). Corpus: 8 PDFs / 78 pages in

@@ -1,5 +1,27 @@
 # Plan: Weeks 6–10 (post-build hardening & pilot)
 
+> **Status update (2026-06-11, latest): AcroForm font embedding is
+> closed — the corpus is now 8/8 auto-publish, 8/8 veraPDF UA-1 PASS.**
+> - Fillable forms with unembedded fonts no longer force a human
+>   escalation. `tools/font_embedder.py::embed_fonts_direct` subsets a
+>   metric-compatible substitute (Liberation for
+>   Helvetica/Times/Courier/Arial, Carlito/Caladea for Calibri/Cambria;
+>   `EMBED_FONT_DIR`, default `.localtools/fonts`) with fontTools and
+>   writes it straight into the existing FontDescriptor via pikepdf —
+>   no re-distill, so `/AcroForm`, annotations, and object structure
+>   survive byte-for-byte. Existing `/Widths` are preserved as layout
+>   ground truth; Base-14 dicts without them get the clone's advances.
+> - The same direct path is the fallback for non-form documents when
+>   Ghostscript is absent; fonts with no local substitute still
+>   escalate (audit error caps the score at 89, as before).
+> - **Measured:** `form_sample.pdf` went 89/human-review →
+>   **100/auto_publish, veraPDF UA-1 PASS**, with both form fields
+>   intact and rendering verified. Full-corpus offline benchmark:
+>   **8/8 auto-publish (was 6/8), 8/8 veraPDF UA-1 PASS, zero
+>   escalations.** Tests: 168 → 184.
+> - Remaining from the post-plan list: only the larger 30–50 doc
+>   institutional corpus (needs real documents).
+
 > **Status update (2026-06-11, later): post-pilot hardening — the two
 > remaining font-escalation classes are closed.**
 > - **Missing ToUnicode, all three variants found on the corpus:**

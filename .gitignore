@@ -87,3 +87,6 @@ review_queue.json
 !web/dist/index.html
 .localtools
 benchmark_results_dry/
+
+# --- Local agent state ---
+.claude/
